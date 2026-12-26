@@ -544,8 +544,9 @@ function hover(el, svg, f, data, series, format) {
     tip.hidden = false;
     const tipW = tip.offsetWidth || 220;
     const tipH = tip.offsetHeight || 80;
-    let left = clientX + 14;
-    let top = touch ? clientY - tipH - 16 : clientY + 14;
+    let left = touch ? clientX - tipW / 2 : clientX + 14;
+    let top = touch ? clientY - tipH - 56 : clientY + 14;
+    if (touch && top < 8) top = clientY + 56;
     left = Math.max(8, Math.min(window.innerWidth - tipW - 8, left));
     top = Math.max(8, Math.min(window.innerHeight - tipH - 8, top));
     tip.style.left = left + "px";
