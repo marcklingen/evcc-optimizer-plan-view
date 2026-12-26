@@ -450,3 +450,30 @@ async function loadUpdate() {
 }
 loadVersion().then(loadSnapshots);
 loadUpdate();
+
+const THEME_KEY = "optimizer-plan-view-theme";
+const THEME_ORDER = ["auto", "light", "dark"];
+function readTheme() {
+  try {
+    const saved = localStorage.getItem(THEME_KEY);
+    if (THEME_ORDER.includes(saved)) return saved;
+  } catch (err) {}
+  return "auto";
+}
+function applyTheme(theme) {
+  const root = document.documentElement;
+  root.classList.toggle("light", theme === "light");
+  root.classList.toggle("dark", theme === "dark");
+  const button = $("theme-toggle");
+  if (!button) return;
+  button.dataset.theme = theme;
+  const label = theme === "auto" ? "Appearance: system" : theme === "light" ? "Appearance: light" : "Appearance: dark";
+  button.title = label;
+  button.setAttribute("aria-label", label);
+}
+applyTheme(readTheme());
+$("theme-toggle").addEventListener("click", () => {
+  const next = THEME_ORDER[(THEME_ORDER.indexOf(readTheme()) + 1) % THEME_ORDER.length];
+  try { localStorage.setItem(THEME_KEY, next); } catch (err) {}
+  applyTheme(next);
+});
