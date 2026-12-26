@@ -5,7 +5,9 @@ const COLORS = {
   car: "#60a5fa",
   carActual: "#2563eb",
   grid: "#28293e",
-  home: "#93949e",
+  gridPlan: "#6d6e82",
+  home: "#c2410c",
+  homePlan: "#f0a15a",
   muted: "#93949e",
 };
 const state = { snapshots: [], current: null };
@@ -138,10 +140,10 @@ function render(data) {
   const gridPlan = data.planned.gridImport.map((v, i) => (v || 0) - (data.planned.gridExport[i] || 0));
   const gridAct = data.actual.gridImport.map((v, i) => v == null ? null : v - (data.actual.gridExport[i] || 0));
   lineChart($("chart-grid"), $("legend-grid"), data, [
-    { name: "Grid plan", color: COLORS.grid, values: gridPlan.map((v, i) => toKW(v, data.buckets[i])), kind: "line", dash: true },
+    { name: "Grid plan", color: COLORS.gridPlan, values: gridPlan.map((v, i) => toKW(v, data.buckets[i])), kind: "line", dash: true },
     { name: "Grid actual", color: COLORS.grid, values: gridAct.map((v, i) => toKW(v, data.buckets[i])), kind: "line" },
-    { name: "Home demand plan", color: COLORS.home, values: data.planned.home.map((v, i) => toKW(v, data.buckets[i])), kind: "line", dash: true },
-    { name: "Home actual", color: "#5c5d6e", values: data.actual.home.map((v, i) => toKW(v, data.buckets[i])), kind: "line" },
+    { name: "Home demand plan", color: COLORS.homePlan, values: data.planned.home.map((v, i) => toKW(v, data.buckets[i])), kind: "line", dash: true },
+    { name: "Home actual", color: COLORS.home, values: data.actual.home.map((v, i) => toKW(v, data.buckets[i])), kind: "line" },
   ]);
 
   const notes = [...(data.notes || [])];
