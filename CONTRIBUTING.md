@@ -1,8 +1,10 @@
 # Contributing
 
-Thanks for your interest in this project.
+Thanks for your interest in this project. We appreciate contributions.
 
-This is a side project by Marc. He does not accept pull requests, but he does accept issues. Please open a good issue description if something is wrong or missing, so it can then be added with AI. Otherwise, feel free to fork the repository. If you want to point to your implementation, include a link to it.
+You can raise issues and make suggestions, and we will try to look at them. A good issue description helps, so the change can then be added with AI. We do not accept pull requests.
+
+This is a side project, so the fastest way to get a change is to fork the repository and iterate yourself. If you want to point to your implementation, include a link to it.
 
 ## Releases
 
