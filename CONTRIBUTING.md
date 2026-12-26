@@ -2,7 +2,7 @@
 
 Thanks for your interest in this project.
 
-This is a side project by Marc. He will try to maintain it and react to issues. Please open a good issue if something is wrong or missing. Otherwise, feel free to fork it.
+This is a side project by Marc. He does not accept pull requests, but he does accept issues. Please open a good issue description if something is wrong or missing, so it can then be added with AI. Otherwise, feel free to fork the repository. If you want to point to your implementation, include a link to it.
 
 ## Releases
 
