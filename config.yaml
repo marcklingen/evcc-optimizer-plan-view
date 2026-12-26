@@ -10,7 +10,7 @@ evcc_url: http://127.0.0.1:7070
 archive_interval_minutes: 15
 
 # Save a snapshot right when the service starts (in addition to the interval).
-archive_on_start: true
+archive_on_start: false
 
 # Run on clock boundaries (for 15 minutes: :00, :15, :30, :45), like cron.
 # Only applies when the interval divides a day; otherwise runs count from start.

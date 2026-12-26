@@ -46,7 +46,7 @@ DEFAULTS = {
     "listen_address": "0.0.0.0",
     "listen_port": 7085,
     "timezone": "Europe/Berlin",
-    "archive_on_start": True,
+    "archive_on_start": False,
     "align_to_clock": True,
     "github_repo": "https://github.com/marcklingen/evcc-optimizer-plan-view",
 }
