@@ -118,12 +118,19 @@ function render(data) {
   }
   if (car) rows.push(overviewRow("Car charged", car.plannedChargeWh, car.actualChargeWh || car.actualNetWh, mask));
   rows.push(overviewRow("Grid import", data.planned.gridImport, data.actual.gridImport, mask));
+  for (const demand of data.demands || []) {
+    const label = demand.type === "heating"
+      ? (demand.title ? `Heating (${demand.title})` : "Heating")
+      : (demand.title ? `Other load (${demand.title})` : "Other load");
+    rows.push(overviewRow(label, demand.plannedWh, demand.actualWh, mask));
+  }
   const from = hhmm(data.window.start);
   const until = data.recordedUntil ? hhmm(data.recordedUntil) : from;
   const span = `${from}–${until}`;
+  const fullSpan = overviewSpan(data.window.start, data.window.end);
   $("summary").innerHTML =
     `<div class="overview"><h2>Overview</h2>` +
-    `<table><thead><tr><th></th><th>Plan</th><th>Plan (${span})</th><th>Actual (${span})</th><th>Difference</th></tr></thead><tbody>${rows.map((row) => row.html).join("")}</tbody></table></div>`;
+    `<table><thead><tr><th></th><th>Full plan (${fullSpan})</th><th class="elapsed-start">Plan (${span})</th><th>Actual (${span})</th><th>Difference</th></tr></thead><tbody>${rows.map((row) => row.html).join("")}</tbody></table></div>`;
 
   lineChart($("chart-solar"), $("legend-solar"), data, [
     { name: "Solar forecast (plan)", color: COLORS.solarPlan, values: data.planned.solar.map((v, i) => toKW(v, data.buckets[i])), kind: "line", dash: true },
@@ -158,8 +165,22 @@ function render(data) {
     { name: "Grid actual", color: COLORS.grid, values: gridAct.map((v, i) => toKW(v, data.buckets[i])), kind: "line" },
     { name: "Home demand plan", color: COLORS.homePlan, values: data.planned.home.map((v, i) => toKW(v, data.buckets[i])), kind: "line", dash: true },
     { name: "Home actual", color: COLORS.home, values: data.actual.home.map((v, i) => toKW(v, data.buckets[i])), kind: "line" },
+    ...(data.demands || []).flatMap((demand) => {
+      const name = demand.title || (demand.type === "heating" ? "Heating" : "Other load");
+      return [
+        { name: name + " plan", color: COLORS.homePlan, values: (demand.plannedWh || []).map((v, i) => toKW(v, data.buckets[i])), kind: "line", dash: true },
+        { name: name + " actual", color: COLORS.home, values: (demand.actualWh || []).map((v, i) => toKW(v, data.buckets[i])), kind: "line" },
+      ];
+    }),
   ]);
 
+}
+
+function overviewSpan(startIso, endIso) {
+  const day = (iso) => new Date(iso).toLocaleDateString("en-CA", { timeZone: state.timeZone });
+  if (day(startIso) === day(endIso)) return `${hhmm(startIso)}–${hhmm(endIso)}`;
+  const stamp = (iso) => fmtTime(iso, { weekday: "short", hour: "2-digit", minute: "2-digit" });
+  return `${stamp(startIso)}–${stamp(endIso)}`;
 }
 
 function overviewRow(label, planned, actual, mask) {
@@ -171,7 +192,7 @@ function overviewRow(label, planned, actual, mask) {
   const diffText = a.n ? (diff >= 0 ? "+" : "") + kwh(diff) : "–";
   return {
     missing: a.missing || 0,
-    html: `<tr><th scope="row">${label}</th><td>${kwh(full.sum)}</td><td>${kwh(p.sum)}</td><td>${actualText}</td><td>${diffText}</td></tr>`,
+    html: `<tr><th scope="row">${label}</th><td>${kwh(full.sum)}</td><td class="elapsed-start">${kwh(p.sum)}</td><td>${actualText}</td><td>${diffText}</td></tr>`,
   };
 }
 

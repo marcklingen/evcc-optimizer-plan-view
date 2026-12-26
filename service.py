@@ -491,6 +491,7 @@ def build_plan(snap):
         "slots": slots,
         "ft": tsr.get("ft") or [],
         "gt": tsr.get("gt") or [],
+        "demandDetails": det.get("demandDetails") or [],
         "gridImport": res.get("grid_import") or [],
         "gridExport": res.get("grid_export") or [],
         "batteries": batteries,
@@ -510,6 +511,119 @@ def series_slots(history, group, title=None):
     return out
 
 
+def sum_energy_slots(slots):
+    """Add energy of several series that share a start time.
+
+    History returns one series per meter. Keeping the last slot for a start
+    drops every other PV meter or home battery.
+    """
+    by_start = {}
+    order = []
+    for x in slots:
+        key = x.get("start")
+        if key not in by_start:
+            by_start[key] = dict(x)
+            order.append(key)
+            continue
+        cur = by_start[key]
+        for field in ("energy", "returnEnergy"):
+            if x.get(field) is None:
+                continue
+            cur[field] = float(cur.get(field) or 0) + float(x[field])
+    return [by_start[k] for k in order]
+
+
+def add_buckets(a, b):
+    if a is None:
+        return None if b is None else list(b)
+    if b is None:
+        return list(a)
+    out = []
+    for x, y in zip(a, b):
+        if x is None and y is None:
+            out.append(None)
+        else:
+            out.append((x or 0) + (y or 0))
+    return out
+
+
+def weighted_soc(devices, key):
+    """Capacity-weighted state of charge. A single device keeps its own points."""
+    present = [d for d in devices if d.get(key)]
+    if len(present) <= 1:
+        return list(present[0].get(key) or []) if present else []
+    weights = []
+    for d in present:
+        cap = d.get("capacityWh") or 0
+        weights.append(float(cap) if cap else 1.0)
+    by_time = {}
+    for d, w in zip(present, weights):
+        for stamp, value in d.get(key) or []:
+            slot = by_time.setdefault(stamp, [0.0, 0.0])
+            slot[0] += float(value) * w
+            slot[1] += w
+    return [[stamp, by_time[stamp][0] / by_time[stamp][1]] for stamp in sorted(by_time)]
+
+
+
+def battery_actual_soc(history, batteries):
+    """Capacity-weighted recorded SoC across home battery series."""
+    series = [s for s in history if s.get("group") == "battery"]
+    if len(series) <= 1:
+        return soc_points_actual(series[0].get("data") or []) if series else []
+    caps = {}
+    for b in batteries:
+        for key in (b.get("title"), b.get("name")):
+            if key and b.get("capacityWh"):
+                caps[str(key)] = float(b["capacityWh"])
+    by_time = {}
+    for s in series:
+        w = caps.get(s.get("title") or "", 1.0)
+        for stamp, value in soc_points_actual(s.get("data") or []):
+            slot = by_time.setdefault(stamp, [0.0, 0.0])
+            slot[0] += float(value) * w
+            slot[1] += w
+    return [[stamp, by_time[stamp][0] / by_time[stamp][1]] for stamp in sorted(by_time)]
+
+def aggregate_devices(devices, kind):
+    group = [d for d in devices if d.get("type") == kind]
+    if len(group) <= 1:
+        return group[0] if group else None
+    merged = dict(group[0])
+    merged["title"] = ", ".join(d.get("title") or "" for d in group)
+    merged["capacityWh"] = sum(float(d.get("capacityWh") or 0) for d in group) or None
+    merged["capacityKWh"] = (merged["capacityWh"] / 1000.0) if merged["capacityWh"] else None
+    planned_fields = ("plannedNetWh", "plannedChargeWh", "plannedDischargeWh")
+    actual_fields = ("actualNetWh", "actualChargeWh", "actualDischargeWh")
+    for field in planned_fields:
+        acc = None
+        seen = False
+        for d in group:
+            if field not in d:
+                continue
+            seen = True
+            acc = add_buckets(acc, d.get(field))
+        if seen:
+            merged[field] = acc
+    # Each home battery already carries the sum of all recorded battery series.
+    # Adding those again would count the same actuals once per planned battery.
+    if kind != "battery":
+        for field in actual_fields:
+            acc = None
+            seen = False
+            for d in group:
+                if field not in d:
+                    continue
+                seen = True
+                acc = add_buckets(acc, d.get(field))
+            if seen:
+                merged[field] = acc
+    merged["plannedSoc"] = weighted_soc(group, "plannedSoc")
+    if kind != "battery":
+        merged["actualSoc"] = weighted_soc(group, "actualSoc")
+    return merged
+
+
 def match_loadpoint(history, battery):
     """Find the loadpoint series for a vehicle battery detail."""
     lps = [s for s in history if s.get("group") == "loadpoint"]
@@ -518,8 +632,9 @@ def match_loadpoint(history, battery):
     for s in lps:
         if prefix and (s.get("title") or "").strip() == prefix:
             return s, "title"
-    if len(lps) == 1:
-        return lps[0], "only loadpoint"
+    usable = [s for s in lps if not s.get("isTemp")]
+    if len(usable) == 1 and len(lps) == 1:
+        return usable[0], "only loadpoint"
     return None, None
 
 
@@ -615,7 +730,7 @@ def compare(sid):
     }
 
     actual = {
-        "solar": actual_buckets(buckets, series_slots(history, "pv"), "energy", pstart, pend),
+        "solar": actual_buckets(buckets, sum_energy_slots(series_slots(history, "pv")), "energy", pstart, pend),
         "home": actual_buckets(buckets, series_slots(history, "home"), "energy", pstart, pend),
         "gridImport": actual_buckets(buckets, series_slots(history, "grid"), "energy", pstart, pend),
         "gridExport": actual_buckets(buckets, series_slots(history, "grid"), "returnEnergy", pstart, pend),
@@ -665,7 +780,7 @@ def compare(sid):
             if any((x or 0) > 1 for x in b["discharge"]):
                 notes.append(f"{b['title']}: the plan contains vehicle discharging, which is shown as negative power.")
         else:
-            bs = series_slots(history, "battery")
+            bs = sum_energy_slots(series_slots(history, "battery"))
             if not bs:
                 dev["actualNetWh"] = [None] * len(buckets)
                 dev["actualSoc"] = []
@@ -710,8 +825,45 @@ def compare(sid):
             "while the recorded energy for that quarter hour is scaled to the same part, assuming even power within it."
         )
 
+    batteries = [d for d in devices if d.get("type") == "battery"]
+    vehicles = [d for d in devices if d.get("type") == "vehicle"]
+    aggregated = []
+    battery = aggregate_devices(devices, "battery")
+    vehicle = aggregate_devices(devices, "vehicle")
+    if battery:
+        if len([s for s in history if s.get("group") == "battery"]) > 1:
+            battery["actualSoc"] = battery_actual_soc(history, batteries)
+        aggregated.append(battery)
+    if vehicle:
+        aggregated.append(vehicle)
+    for d in devices:
+        if d.get("type") not in ("battery", "vehicle"):
+            aggregated.append(d)
+
+    demands = []
+    details = plan.get("demandDetails") or []
+    for detail in details:
+        kind = detail.get("type")
+        if kind not in ("heating", "unmodelled"):
+            continue
+        title = (detail.get("title") or "").strip()
+        planned_values = bucketize_plan(plan, buckets, detail.get("values") or [])
+        matched = None
+        for s in history:
+            if s.get("group") == "loadpoint" and (s.get("title") or "").strip() == title:
+                matched = s
+                break
+        actual_values = actual_buckets(buckets, matched.get("data") or [], "energy", pstart, pend) if matched else [None] * len(buckets)
+        demands.append({
+            "type": kind,
+            "title": title,
+            "plannedWh": planned_values,
+            "actualWh": actual_values,
+        })
+
     return {
         "id": sid,
+        "demands": demands,
         "capturedAt": snap.get("capturedAt"),
         "planUpdated": plan["updated"],
         "status": plan["status"],
@@ -723,7 +875,7 @@ def compare(sid):
         "buckets": out_buckets,
         "planned": planned,
         "actual": actual,
-        "devices": devices,
+        "devices": aggregated,
         "notes": notes,
         "snapshotKeys": sorted(snap.keys()),
     }
