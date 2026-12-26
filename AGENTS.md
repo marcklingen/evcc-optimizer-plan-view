@@ -10,3 +10,5 @@
 # Releases
 
 Usually just iterate. When a work package seems done, nudge the user to cut a new release. They may decline, so release only after the user confirms.
+
+When releasing, put the change and the release in one commit. The commit message says it is a tag and what kind of change it is, for example `Tag patch: ...`. Always bump `VERSION` and add the matching `v` tag.

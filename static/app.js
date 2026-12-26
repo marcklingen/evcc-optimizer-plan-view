@@ -24,7 +24,7 @@ function dayLabel(iso) {
 }
 function kwh(wh) {
   if (wh == null || Number.isNaN(wh)) return "–";
-  return (wh / 1000).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + "\u00a0kWh";
+  return (wh / 1000).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + "<span class=\"unit\">\u00a0kWh</span>";
 }
 function priceCt(v) {
   if (v == null || Number.isNaN(v)) return "–";
@@ -172,7 +172,7 @@ function render(data) {
   const fullSpan = overviewSpan(data.window.start, data.window.end);
   $("summary").innerHTML =
     `<div class="overview"><h2>Overview</h2>` +
-    `<table><thead><tr><th></th><th>Full plan (${fullSpan})</th><th class="elapsed-start">Plan (${span})</th><th>Actual (${span})</th><th>Difference</th></tr></thead><tbody>${rows.map((row) => row.html).join("")}</tbody></table></div>`;
+    `<table><thead><tr><th class="overview-unit">kWh</th><th>Full plan (${fullSpan})</th><th class="elapsed-start">Plan (${span})</th><th>Actual (${span})</th><th>Difference</th></tr></thead><tbody>${rows.map((row) => row.html).join("")}</tbody></table></div>`;
 
   lineChart($("chart-solar"), $("legend-solar"), data, [
     { name: "Solar forecast (plan)", color: COLORS.solarPlan, values: data.planned.solar.map((v, i) => toKW(v, data.buckets[i])), kind: "line", dash: true },
@@ -696,23 +696,7 @@ async function loadVersion() {
     /* keep the version and timezone already in the page */
   }
 }
-async function loadUpdate() {
-  try {
-    const res = await fetch("api/update");
-    const data = await res.json();
-    const link = $("update-link");
-    if (data.updateAvailable && data.releasesUrl) {
-      link.href = data.releasesUrl;
-      link.hidden = false;
-    } else {
-      link.hidden = true;
-    }
-  } catch (err) {
-    $("update-link").hidden = true;
-  }
-}
 loadVersion().then(loadSnapshots);
-loadUpdate();
 
 const THEME_KEY = "optimizer-plan-view-theme";
 const THEME_ORDER = ["auto", "light", "dark"];

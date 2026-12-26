@@ -135,84 +135,6 @@ def read_version():
 
 VERSION = read_version()
 
-SEMVER_RE = re.compile(r"^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
-UPDATE_CACHE = {"at": 0.0, "value": None}
-UPDATE_LOCK = threading.Lock()
-UPDATE_TTL = 30 * 60
-
-
-def parse_semver(text):
-    match = SEMVER_RE.match(str(text or "").strip())
-    if not match:
-        return None
-    return tuple(int(part) for part in match.groups())
-
-
-def github_releases_url():
-    return GITHUB_REPO.rstrip("/") + "/releases"
-
-
-def latest_stable_release():
-    repo = GITHUB_REPO.rstrip("/")
-    marker = "github.com/"
-    if marker not in repo:
-        return None
-    slug = repo.split(marker, 1)[1].strip("/")
-    if slug.count("/") != 1:
-        return None
-    url = f"https://api.github.com/repos/{slug}/releases?per_page=100"
-    req = urllib.request.Request(url, headers={
-        "Accept": "application/vnd.github+json",
-        "User-Agent": "evcc-optimizer-plan-view",
-    })
-    with urllib.request.urlopen(req, timeout=8) as resp:
-        releases = json.load(resp)
-    if not isinstance(releases, list):
-        return None
-    best = None
-    best_name = None
-    for rel in releases:
-        if not isinstance(rel, dict):
-            continue
-        if rel.get("draft") or rel.get("prerelease"):
-            continue
-        parsed = parse_semver(rel.get("tag_name"))
-        if parsed is None:
-            continue
-        if best is None or parsed > best:
-            best = parsed
-            best_name = ".".join(str(n) for n in parsed)
-    return best_name
-
-
-def update_status():
-    now = time.time()
-    with UPDATE_LOCK:
-        cached = UPDATE_CACHE["value"]
-        if cached is not None and now - UPDATE_CACHE["at"] < UPDATE_TTL:
-            return cached
-    current = parse_semver(VERSION)
-    latest = None
-    error = None
-    try:
-        latest = latest_stable_release()
-    except Exception as exc:
-        error = type(exc).__name__
-    available = bool(current and latest and parse_semver(latest) > current)
-    value = {
-        "current": VERSION,
-        "latest": latest,
-        "updateAvailable": available,
-        "releasesUrl": github_releases_url(),
-    }
-    if error:
-        value["error"] = error
-    with UPDATE_LOCK:
-        UPDATE_CACHE["at"] = now
-        UPDATE_CACHE["value"] = value
-    return value
-
-
 STATUS = {"lastRun": None, "lastFile": None, "lastErrors": None, "runs": 0, "nextRun": None, "prunedDays": 0}
 STATUS_LOCK = threading.Lock()
 
@@ -947,8 +869,6 @@ class Handler(SimpleHTTPRequestHandler):
                 st = dict(STATUS)
             st.update({"archiveDir": ARCHIVE_DIR, "evccUrl": EVCC_URL, "intervalMinutes": CFG["archive_interval_minutes"], "retentionDays": RETENTION_DAYS, "version": VERSION, "githubRepo": GITHUB_REPO.rstrip("/"), "timezone": str(CFG["timezone"])})
             return self.send_json(st)
-        if u.path == "/api/update":
-            return self.send_json(update_status())
         if u.path == "/api/snapshots":
             return self.send_json({"archiveDir": ARCHIVE_DIR, "snapshots": list_snapshots()})
         if u.path == "/api/compare":
