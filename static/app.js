@@ -110,12 +110,20 @@ function render(data) {
 
   const battery = data.devices.find((d) => d.type === "battery");
   const car = data.devices.find((d) => d.type === "vehicle");
-  const cards = [];
-  cards.push(statCard("Solar so far", data.planned.solar, data.actual.solar, mask, elapsed));
-  if (battery) cards.push(statCard("Battery charged so far", battery.plannedChargeWh, battery.actualChargeWh, mask, elapsed, battery.plannedDischargeWh, battery.actualDischargeWh));
-  if (car) cards.push(statCard("Car charged so far", car.plannedChargeWh, car.actualChargeWh || car.actualNetWh, mask, elapsed));
-  cards.push(statCard("Grid import so far", data.planned.gridImport, data.actual.gridImport, mask, elapsed));
-  $("summary").innerHTML = cards.join("");
+  const rows = [];
+  rows.push(overviewRow("Solar", data.planned.solar, data.actual.solar, mask));
+  if (battery) {
+    rows.push(overviewRow("Battery charged", battery.plannedChargeWh, battery.actualChargeWh, mask));
+    rows.push(overviewRow("Battery discharged", battery.plannedDischargeWh, battery.actualDischargeWh, mask));
+  }
+  if (car) rows.push(overviewRow("Car charged", car.plannedChargeWh, car.actualChargeWh || car.actualNetWh, mask));
+  rows.push(overviewRow("Grid import", data.planned.gridImport, data.actual.gridImport, mask));
+  const from = hhmm(data.window.start);
+  const until = data.recordedUntil ? hhmm(data.recordedUntil) : from;
+  const span = `${from}–${until}`;
+  $("summary").innerHTML =
+    `<div class="overview"><h2>Overview</h2>` +
+    `<table><thead><tr><th></th><th>Plan</th><th>Plan (${span})</th><th>Actual (${span})</th><th>Difference</th></tr></thead><tbody>${rows.map((row) => row.html).join("")}</tbody></table></div>`;
 
   lineChart($("chart-solar"), $("legend-solar"), data, [
     { name: "Solar forecast (plan)", color: COLORS.solarPlan, values: data.planned.solar.map((v, i) => toKW(v, data.buckets[i])), kind: "line", dash: true },
@@ -154,18 +162,17 @@ function render(data) {
 
 }
 
-function statCard(title, planned, actual, mask, elapsed, plannedDis, actualDis) {
+function overviewRow(label, planned, actual, mask) {
+  const full = sumWhere(planned || [], (planned || []).map(() => true));
   const p = sumWhere(planned || [], mask);
   const a = sumWhere(actual || [], mask);
-  let extra = "";
-  if (plannedDis) {
-    const pd = sumWhere(plannedDis, mask);
-    const ad = sumWhere(actualDis || [], mask);
-    extra = `<div class="d">discharged: plan ${kwh(pd.sum)}, actual ${kwh(ad.sum)}</div>`;
-  }
   const diff = a.sum - p.sum;
-  const miss = a.missing ? ` · ${a.missing} recorded quarter hour${a.missing === 1 ? "" : "s"} missing` : "";
-  return `<div class="stat"><div class="k">${title}</div><div class="v">${kwh(a.n ? a.sum : null)}</div><div class="d">planned ${kwh(p.sum)}</div><div class="d">difference ${a.n ? (diff >= 0 ? "+" : "") + kwh(diff) : "–"}</div><div class="d">over ${elapsed} recorded quarter hour${elapsed === 1 ? "" : "s"} of this plan${miss}</div>${extra}</div>`;
+  const actualText = a.n ? kwh(a.sum) : "–";
+  const diffText = a.n ? (diff >= 0 ? "+" : "") + kwh(diff) : "–";
+  return {
+    missing: a.missing || 0,
+    html: `<tr><th scope="row">${label}</th><td>${kwh(full.sum)}</td><td>${kwh(p.sum)}</td><td>${actualText}</td><td>${diffText}</td></tr>`,
+  };
 }
 
 function niceMax(peak) {
@@ -428,7 +435,11 @@ async function loadVersion() {
     const data = await res.json();
     if (data.version) $("version").textContent = data.version;
     if (data.timezone) state.timeZone = data.timezone;
-    if (data.githubRepo) $("issue-link").href = data.githubRepo.replace(/\/$/, "") + "/issues/new/choose";
+    if (data.githubRepo) {
+      const repo = data.githubRepo.replace(/\/$/, "");
+      $("issue-link").href = repo + "/issues/new/choose";
+      $("docs-link").href = repo;
+    }
   } catch (err) {
     /* keep the version and timezone already in the page */
   }

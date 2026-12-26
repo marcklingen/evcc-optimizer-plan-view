@@ -93,7 +93,7 @@ container after a change.
 | --- | --- | --- |
 | `evcc_url` | `http://127.0.0.1:7070` | evcc base URL, including the port |
 | `archive_interval_minutes` | `15` | minutes between snapshots |
-| `archive_on_start` | `false` | also save a snapshot when the service starts |
+| `archive_on_start` | unused | kept for older config files. On start, the service saves one snapshot only when the current interval has none, including an earlier startup save. |
 | `align_to_clock` | `true` | save on clock boundaries (:00, :15, :30, :45 for 15 minutes) when the interval divides a day |
 | `retention_days` | `365` | delete day folders older than this |
 | `archive_dir` | `/data/optimizer-archive` | snapshot folder inside the container |

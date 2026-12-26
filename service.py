@@ -302,12 +302,60 @@ def next_slot(now):
     return now + INTERVAL
 
 
+
+def current_interval_start(now):
+    """Start of the archive interval that contains now."""
+    secs = INTERVAL.total_seconds()
+    local = now.astimezone(TZ)
+    if CFG["align_to_clock"] and secs >= 60 and abs(86400 % secs) < 1e-6:
+        midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
+        elapsed = (local - midnight).total_seconds()
+        k = int(elapsed // secs)
+        return midnight + dt.timedelta(seconds=k * secs)
+    return local - dt.timedelta(seconds=secs)
+
+
+def interval_has_snapshot(start, end):
+    """True if any snapshot was captured in [start, end)."""
+    if not os.path.isdir(ARCHIVE_DIR):
+        return False
+    for day in os.listdir(ARCHIVE_DIR):
+        ddir = os.path.join(ARCHIVE_DIR, day)
+        if not os.path.isdir(ddir):
+            continue
+        for name in os.listdir(ddir):
+            sid = f"{day}/{name}"
+            if not SNAP_RE.match(sid):
+                continue
+            try:
+                captured = parse_time(read_snapshot(sid).get("capturedAt"))
+            except Exception:
+                continue
+            if captured is None:
+                continue
+            captured = captured.astimezone(TZ)
+            if start <= captured < end:
+                return True
+    return False
+
+
+def archive_missing_interval_on_start():
+    """Save once if the current interval has no snapshot yet, including an earlier startup save."""
+    now = dt.datetime.now(TZ)
+    start = current_interval_start(now)
+    end = start + INTERVAL
+    if interval_has_snapshot(start, end):
+        log(f"archive: startup skipped, snapshot already present for interval starting {start.isoformat(timespec='seconds')}")
+        return
+    log(f"archive: startup save, no snapshot for interval starting {start.isoformat(timespec='seconds')}")
+    archive_once()
+
+
 def scheduler():
-    if CFG["archive_on_start"]:
-        try:
-            archive_once()
-        except Exception as exc:
-            log(f"archive: failed: {type(exc).__name__}: {exc}")
+    try:
+        archive_missing_interval_on_start()
+    except Exception as exc:
+        log(f"archive: startup check failed: {type(exc).__name__}: {exc}")
     while True:
         nxt = next_slot(dt.datetime.now(TZ))
         with STATUS_LOCK:
@@ -478,16 +526,29 @@ def match_loadpoint(history, battery):
 def bucketize_plan(plan, buckets, values):
     """Distribute per-plan-slot energy (Wh) onto quarter buckets by time overlap."""
     res = [0.0] * len(buckets)
+    if not buckets:
+        return res
+    origin = buckets[0]["start"]
+    step = QUARTER.total_seconds()
     for i, slot in enumerate(plan["slots"]):
         if i >= len(values) or values[i] is None:
             continue
         dur = (slot["end"] - slot["start"]).total_seconds()
         if dur <= 0:
             continue
-        for j, b in enumerate(buckets):
+        # Only the buckets that can overlap this slot. Scanning every bucket
+        # for every slot made switching plans take a couple of seconds.
+        j = int((slot["start"] - origin).total_seconds() // step)
+        if j < 0:
+            j = 0
+        while j < len(buckets) and buckets[j]["end"] <= slot["start"]:
+            j += 1
+        while j < len(buckets) and buckets[j]["start"] < slot["end"]:
+            b = buckets[j]
             ov = overlap_seconds(slot["start"], slot["end"], b["start"], b["end"])
             if ov > 0:
                 res[j] += float(values[i]) * ov / dur
+            j += 1
     return res
 
 
