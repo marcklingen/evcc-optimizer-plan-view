@@ -7,23 +7,27 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header class="top">
-  <div class="brand">EVCC <span>Optimizer plan vs. actual</span></div>
+<header class="navbar">
+  <div class="nav-picker">
+    <label>Day
+      <select id="day"></select>
+    </label>
+    <label>Saved plan
+      <select id="snap"></select>
+    </label>
+    <button id="prev" type="button" title="Previous plan">‹</button>
+    <button id="next" type="button" title="Next plan">›</button>
+  </div>
+  <div class="nav-end">
+    <a class="issue-link" id="issue-link" href="https://github.com/marcklingen/evcc-optimizer-plan-view/issues/new" target="_blank" rel="noopener noreferrer">Create issue on GitHub</a>
+    <div class="nav-brand">
+      <div class="brand">EVCC <span>Optimizer plan vs. actual</span></div>
+      <div class="version" id="version">0.1.0</div>
+    </div>
+  </div>
 </header>
 <main>
-  <section class="card picker">
-    <div class="picker-row">
-      <label>Day
-        <select id="day"></select>
-      </label>
-      <label>Saved plan
-        <select id="snap"></select>
-      </label>
-      <button id="prev" type="button" title="Previous plan">‹</button>
-      <button id="next" type="button" title="Next plan">›</button>
-    </div>
-    <div id="meta" class="meta"></div>
-  </section>
+  <div id="meta" class="meta plan-meta"></div>
 
   <section id="summary" class="summary"></section>
 

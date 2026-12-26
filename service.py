@@ -48,6 +48,7 @@ DEFAULTS = {
     "timezone": "Europe/Berlin",
     "archive_on_start": True,
     "align_to_clock": True,
+    "github_repo": "https://github.com/marcklingen/evcc-optimizer-plan-view",
 }
 
 
@@ -122,6 +123,17 @@ INTERVAL = dt.timedelta(minutes=CFG["archive_interval_minutes"])
 RETENTION_DAYS = CFG["retention_days"]
 QUARTER = dt.timedelta(minutes=15)
 SNAP_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})/(\d{6})\.json\.gz$")
+
+def read_version():
+    path = os.path.join(HERE, "VERSION")
+    try:
+        value = open(path, encoding="utf-8").read().strip()
+    except OSError:
+        value = ""
+    return value or "0.1.0"
+
+
+VERSION = read_version()
 
 STATUS = {"lastRun": None, "lastFile": None, "lastErrors": None, "runs": 0, "nextRun": None, "prunedDays": 0}
 STATUS_LOCK = threading.Lock()
@@ -594,7 +606,7 @@ class Handler(SimpleHTTPRequestHandler):
         if u.path == "/api/status":
             with STATUS_LOCK:
                 st = dict(STATUS)
-            st.update({"archiveDir": ARCHIVE_DIR, "evccUrl": EVCC_URL, "intervalMinutes": CFG["archive_interval_minutes"], "retentionDays": RETENTION_DAYS})
+            st.update({"archiveDir": ARCHIVE_DIR, "evccUrl": EVCC_URL, "intervalMinutes": CFG["archive_interval_minutes"], "retentionDays": RETENTION_DAYS, "version": VERSION, "githubRepo": str(CFG["github_repo"]).rstrip("/")})
             return self.send_json(st)
         if u.path == "/api/snapshots":
             return self.send_json({"archiveDir": ARCHIVE_DIR, "snapshots": list_snapshots()})

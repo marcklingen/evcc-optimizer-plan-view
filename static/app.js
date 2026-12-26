@@ -60,7 +60,7 @@ function fillSnaps(day, selected) {
   $("snap").innerHTML = list.map((s) => {
     const t = s.capturedAt ? hhmm(s.capturedAt) : s.file;
     const u = s.planUpdated ? hhmm(s.planUpdated) : "?";
-    return `<option value="${s.id}">saved ${t} · plan computed ${u}</option>`;
+    return `<option value="${s.id}">${t}</option>`;
   }).join("");
   if (selected) $("snap").value = selected;
 }
@@ -478,3 +478,15 @@ function step(dir) {
 }
 window.addEventListener("resize", () => { if (state.current) loadCompare(state.current); });
 loadSnapshots();
+
+async function loadVersion() {
+  try {
+    const res = await fetch("api/status");
+    const data = await res.json();
+    if (data.version) $("version").textContent = data.version;
+    if (data.githubRepo) $("issue-link").href = data.githubRepo.replace(/\/$/, "") + "/issues/new";
+  } catch (err) {
+    /* keep the version already in the page */
+  }
+}
+loadVersion();

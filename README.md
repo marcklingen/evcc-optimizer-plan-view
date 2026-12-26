@@ -143,6 +143,10 @@ GitHub Container Registry as `ghcr.io/<owner>/<repo>`. Pushes to `main` get the
 publish, set the package visibility to public in the GitHub package settings if
 others should pull it without logging in.
 
+## Version
+
+The version is the contents of the `VERSION` file. The first release is `0.1.0`. The page shows it under the name in the top right. Tag a release as `v0.1.0` when publishing.
+
 ## License
 
 MIT. See [LICENSE](LICENSE). The bundled Montserrat font is licensed under the
