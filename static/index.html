@@ -8,33 +8,27 @@
 </head>
 <body>
 <header class="navbar">
+  <div class="nav-brand">
+    <div class="brand">EVCC <span>Optimizer plan vs. actual</span></div>
+    <div class="version" id="version">0.1.1</div>
+  </div>
   <div class="nav-picker">
     <label>Day
       <select id="day"></select>
     </label>
     <label>Saved plan
-      <select id="snap"></select>
+      <span class="snap-nav">
+        <button id="prev" type="button" title="Previous plan" aria-label="Previous plan">‹</button>
+        <select id="snap"></select>
+        <button id="next" type="button" title="Next plan" aria-label="Next plan">›</button>
+      </span>
     </label>
-    <button id="prev" type="button" title="Previous plan">‹</button>
-    <button id="next" type="button" title="Next plan">›</button>
-  </div>
-  <div class="nav-end">
     <a class="issue-link" id="issue-link" href="https://github.com/marcklingen/evcc-optimizer-plan-view/issues/new" target="_blank" rel="noopener noreferrer">Create issue on GitHub</a>
-    <div class="nav-brand">
-      <div class="brand">EVCC <span>Optimizer plan vs. actual</span></div>
-      <div class="version" id="version">0.1.0</div>
-    </div>
   </div>
 </header>
 <main>
   <div id="meta" class="meta plan-meta"></div>
-
   <section id="summary" class="summary"></section>
-
-  <section class="card">
-    <h2>Suggested course of action in this plan</h2>
-    <div id="actions"></div>
-  </section>
 
   <section class="card">
     <h2>Solar</h2>
@@ -68,10 +62,6 @@
     <div id="legend-grid" class="legend"></div>
   </section>
 
-  <section class="card notes">
-    <h2>Data notes</h2>
-    <ul id="notes"></ul>
-  </section>
 </main>
 <div id="tip" class="tip" hidden></div>
 <script src="app.js"></script>

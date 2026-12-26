@@ -301,6 +301,11 @@ def fetch_history(start, end):
             data = json.load(resp)
         if isinstance(data, dict) and "result" in data:
             data = data["result"]
+        # evcc returns JSON null when the requested window has no recorded slots yet.
+        if data is None:
+            return [], url, None
+        if not isinstance(data, list):
+            return [], url, "unexpected history response"
         return data, url, None
     except Exception as exc:
         return [], url, f"{type(exc).__name__}: {exc}"
@@ -606,7 +611,7 @@ class Handler(SimpleHTTPRequestHandler):
         if u.path == "/api/status":
             with STATUS_LOCK:
                 st = dict(STATUS)
-            st.update({"archiveDir": ARCHIVE_DIR, "evccUrl": EVCC_URL, "intervalMinutes": CFG["archive_interval_minutes"], "retentionDays": RETENTION_DAYS, "version": VERSION, "githubRepo": str(CFG["github_repo"]).rstrip("/")})
+            st.update({"archiveDir": ARCHIVE_DIR, "evccUrl": EVCC_URL, "intervalMinutes": CFG["archive_interval_minutes"], "retentionDays": RETENTION_DAYS, "version": VERSION, "githubRepo": str(CFG["github_repo"]).rstrip("/"), "timezone": str(CFG["timezone"])})
             return self.send_json(st)
         if u.path == "/api/snapshots":
             return self.send_json({"archiveDir": ARCHIVE_DIR, "snapshots": list_snapshots()})

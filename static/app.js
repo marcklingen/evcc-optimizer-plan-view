@@ -10,17 +10,17 @@ const COLORS = {
   homePlan: "#f0a15a",
   muted: "#93949e",
 };
-const state = { snapshots: [], current: null };
+const state = { snapshots: [], current: null, timeZone: "Europe/Berlin" };
 const $ = (id) => document.getElementById(id);
 
 function fmtTime(iso, opts = {}) {
-  return new Date(iso).toLocaleString("de-DE", { timeZone: "Europe/Berlin", ...opts });
+  return new Date(iso).toLocaleString("de-DE", { timeZone: state.timeZone, ...opts });
 }
 function hhmm(iso) {
-  return new Date(iso).toLocaleTimeString("de-DE", { timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit" });
+  return new Date(iso).toLocaleTimeString("de-DE", { timeZone: state.timeZone, hour: "2-digit", minute: "2-digit" });
 }
 function dayLabel(iso) {
-  return new Date(iso).toLocaleDateString("de-DE", { timeZone: "Europe/Berlin", weekday: "short", day: "2-digit", month: "2-digit" });
+  return new Date(iso).toLocaleDateString("de-DE", { timeZone: state.timeZone, weekday: "short", day: "2-digit", month: "2-digit" });
 }
 function kwh(wh) {
   if (wh == null || Number.isNaN(wh)) return "–";
@@ -98,6 +98,7 @@ function render(data) {
     ` to <b>${fmtTime(data.window.end, { weekday: "short", hour: "2-digit", minute: "2-digit" })}</b>` +
     ` · status <b>${data.status || "?"}</b>` +
     (data.recordedUntil ? ` · actuals recorded until <b>${hhmm(data.recordedUntil)}</b>` : " · no actuals recorded yet") +
+    (data.historyError ? ` · actuals unavailable: ${escapeHtml(data.historyError)}` : "") +
     `<br>Snapshot <code>${escapeHtml(data.id)}</code>`;
 
   const battery = data.devices.find((d) => d.type === "battery");
@@ -108,8 +109,6 @@ function render(data) {
   if (car) cards.push(statCard("Car charged so far", car.plannedChargeWh, car.actualChargeWh || car.actualNetWh, mask, elapsed));
   cards.push(statCard("Grid import so far", data.planned.gridImport, data.actual.gridImport, mask, elapsed));
   $("summary").innerHTML = cards.join("");
-
-  renderActions(data, mask);
 
   lineChart($("chart-solar"), $("legend-solar"), data, [
     { name: "Solar forecast (plan)", color: COLORS.solarPlan, values: data.planned.solar.map((v, i) => toKW(v, data.buckets[i])), kind: "line", dash: true },
@@ -146,16 +145,6 @@ function render(data) {
     { name: "Home actual", color: COLORS.home, values: data.actual.home.map((v, i) => toKW(v, data.buckets[i])), kind: "line" },
   ]);
 
-  const notes = [...(data.notes || [])];
-  notes.push("Planned charging and discharging come from optimizerPlan.res.batteries[].charging_power and discharging_power. Despite the name, these are watt-hours per slot. They are converted to average power with the slot duration.");
-  notes.push("Actual SoC is socTemp from /api/history/energy, the value at the start of each quarter hour. Planned SoC is the optimizer state at the end of each slot, converted from Wh with the capacity in details.batteryDetails.");
-  notes.push("A quarter hour that evcc did not record is left empty, not drawn as zero. Slots after the last recorded quarter hour have no actual yet.");
-  notes.push("The archive stores only the optimizer plan. Loadpoint mode and live suggestions are not in the later snapshots, so the suggested action is read from the planned power itself.");
-  if (car && car.planGoals && car.planGoals.length) {
-    notes.push("Car plan goals stored in this snapshot: " + car.planGoals.map((g) => `${g.soc}% at ${g.time}`).join("; ") + ". Goals are shown as stored, including their timezone.");
-  }
-  if (car && car.actualSource) notes.push("Car actuals use " + car.actualSource + ".");
-  $("notes").innerHTML = notes.map((n) => `<li>${escapeHtml(n)}</li>`).join("");
 }
 
 function statCard(title, planned, actual, mask, elapsed, plannedDis, actualDis) {
@@ -169,62 +158,7 @@ function statCard(title, planned, actual, mask, elapsed, plannedDis, actualDis) 
   }
   const diff = a.sum - p.sum;
   const miss = a.missing ? ` · ${a.missing} recorded quarter hour${a.missing === 1 ? "" : "s"} missing` : "";
-  return `<div class="stat"><div class="k">${title}</div><div class="v">${kwh(a.n ? a.sum : null)}</div><div class="d">planned ${kwh(p.sum)} · difference ${a.n ? (diff >= 0 ? "+" : "") + kwh(diff) : "–"}</div><div class="d">over ${elapsed} recorded quarter hour${elapsed === 1 ? "" : "s"} of this plan${miss}</div>${extra}</div>`;
-}
-
-function periods(values, buckets, threshold) {
-  const out = [];
-  let cur = null;
-  values.forEach((v, i) => {
-    const on = v != null && v > threshold;
-    if (on && cur && cur.endIdx === i - 1) {
-      cur.endIdx = i;
-      cur.wh += v;
-    } else {
-      if (cur) out.push(cur);
-      cur = on ? { startIdx: i, endIdx: i, wh: v } : null;
-    }
-  });
-  if (cur) out.push(cur);
-  return out.map((p) => ({ ...p, start: buckets[p.startIdx].start, end: buckets[p.endIdx].end }));
-}
-
-function outcome(period, actual, mask) {
-  let got = 0, known = 0, unknown = 0;
-  for (let i = period.startIdx; i <= period.endIdx; i++) {
-    if (!mask[i] || !actual || actual[i] == null) { unknown++; continue; }
-    known++;
-    got += Math.abs(actual[i]);
-  }
-  if (known === 0) return { cls: "later", text: "not yet recorded" };
-  if (unknown > 0) {
-    return got > 20 ? { cls: "part", text: "partly recorded, happened so far" } : { cls: "part", text: "partly recorded, not seen so far" };
-  }
-  if (got > Math.max(50, 0.2 * Math.abs(period.wh))) return { cls: "ok", text: "happened" };
-  if (got > 20) return { cls: "part", text: "partly happened" };
-  return { cls: "miss", text: "did not happen" };
-}
-
-function renderActions(data, mask) {
-  const rows = [];
-  for (const dev of data.devices) {
-    for (const p of periods(dev.plannedChargeWh || [], data.buckets, 20)) {
-      rows.push({ who: dev.title, what: "charge", p, o: outcome(p, dev.actualChargeWh || dev.actualNetWh, mask) });
-    }
-    if (dev.type !== "vehicle" && dev.plannedDischargeWh) {
-      for (const p of periods(dev.plannedDischargeWh, data.buckets, 20)) {
-        rows.push({ who: dev.title, what: "discharge", p, o: outcome(p, dev.actualDischargeWh, mask) });
-      }
-    }
-  }
-  rows.sort((a, b) => new Date(a.p.start) - new Date(b.p.start));
-  if (!rows.length) {
-    $("actions").innerHTML = `<div class="empty">This plan does not schedule battery or car charging or discharging above 20 Wh in a quarter hour.</div>`;
-    return;
-  }
-  $("actions").innerHTML = `<div class="table-scroll"><table class="actions"><thead><tr><th>When</th><th>Device</th><th>Planned</th><th>Energy planned</th><th>What happened</th></tr></thead><tbody>` +
-    rows.map((r) => `<tr><td class="nowrap">${dayLabel(r.p.start)} ${hhmm(r.p.start)}–${hhmm(r.p.end)}</td><td>${escapeHtml(r.who)}</td><td>${r.what}</td><td>${kwh(Math.abs(r.p.wh))}</td><td><span class="pill ${r.o.cls}">${r.o.text}</span></td></tr>`).join("") +
-    `</tbody></table></div>`;
+  return `<div class="stat"><div class="k">${title}</div><div class="v">${kwh(a.n ? a.sum : null)}</div><div class="d">planned ${kwh(p.sum)}</div><div class="d">difference ${a.n ? (diff >= 0 ? "+" : "") + kwh(diff) : "–"}</div><div class="d">over ${elapsed} recorded quarter hour${elapsed === 1 ? "" : "s"} of this plan${miss}</div>${extra}</div>`;
 }
 
 function niceMax(peak) {
@@ -235,7 +169,7 @@ function niceMax(peak) {
   return step * exp;
 }
 function berlinParts(iso) {
-  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit", hourCycle: "h23", weekday: "short" }).formatToParts(new Date(iso));
+  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: state.timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23", weekday: "short" }).formatToParts(new Date(iso));
   return {
     hour: Number(parts.find((p) => p.type === "hour").value),
     minute: Number(parts.find((p) => p.type === "minute").value),
@@ -477,16 +411,16 @@ function step(dir) {
   loadCompare(s.id);
 }
 window.addEventListener("resize", () => { if (state.current) loadCompare(state.current); });
-loadSnapshots();
 
 async function loadVersion() {
   try {
     const res = await fetch("api/status");
     const data = await res.json();
     if (data.version) $("version").textContent = data.version;
+    if (data.timezone) state.timeZone = data.timezone;
     if (data.githubRepo) $("issue-link").href = data.githubRepo.replace(/\/$/, "") + "/issues/new";
   } catch (err) {
-    /* keep the version already in the page */
+    /* keep the version and timezone already in the page */
   }
 }
-loadVersion();
+loadVersion().then(loadSnapshots);

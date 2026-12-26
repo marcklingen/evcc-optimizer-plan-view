@@ -10,8 +10,7 @@ One small service for [evcc](https://evcc.io) that
 2. **compares a saved plan with what happened.** A web page lets you pick a saved
    plan and shows it next to the values evcc recorded over the time that plan
    covered: solar, home battery and its charge level, car charging and the car's
-   charge level, grid and home consumption. It also lists the planned battery and
-   car actions and whether each one happened. The recorded values are read live
+   charge level, grid and home consumption. The recorded values are read live
    from evcc's public `GET /api/history/energy?aggregate=15m` each time a plan is
    opened.
 
@@ -126,6 +125,16 @@ Environment variables override the file: `EVCC_URL`, `ARCHIVE_DIR`,
 
 ## Limitations
 
+- `charging_power` and `discharging_power` in the optimizer response are watt-hours
+  per slot, despite the name. The page converts them to average power using the
+  slot duration.
+- Recorded state of charge is `socTemp` from `/api/history/energy`, the value at
+  the start of each quarter hour. Planned state of charge is the optimizer state
+  at the end of each slot, converted from Wh with the capacity in
+  `details.batteryDetails`.
+- `/api/history/energy` can return JSON `null` when the requested window has no
+  recorded slots yet. The comparison then shows the plan with empty actuals.
+
 - Recorded values exist only for completed quarter hours, so a freshly saved plan
   is mostly plan-only until its hours have passed.
 - A quarter hour that evcc did not record is left empty, not drawn as zero.
@@ -145,7 +154,7 @@ others should pull it without logging in.
 
 ## Version
 
-The version is the contents of the `VERSION` file. The first release is `0.1.0`. The page shows it under the name in the top right. Tag a release as `v0.1.0` when publishing.
+The version is the contents of the `VERSION` file. The first release is `0.1.0`. The page shows it under the name. Tag a release as `v0.1.0` when publishing.
 
 ## License
 
