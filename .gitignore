@@ -1,0 +1,9 @@
+# Plan snapshots are runtime data
+optimizer-archive/
+*.json.gz
+
+# Python
+__pycache__/
+*.pyc
+
+.DS_Store

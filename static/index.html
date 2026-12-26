@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Optimizer plan vs. actual · evcc</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">EVCC <span>Optimizer plan vs. actual</span></div>
+</header>
+<main>
+  <section class="card picker">
+    <div class="picker-row">
+      <label>Day
+        <select id="day"></select>
+      </label>
+      <label>Saved plan
+        <select id="snap"></select>
+      </label>
+      <button id="prev" type="button" title="Previous plan">‹</button>
+      <button id="next" type="button" title="Next plan">›</button>
+    </div>
+    <div id="meta" class="meta"></div>
+  </section>
+
+  <section id="summary" class="summary"></section>
+
+  <section class="card">
+    <h2>Suggested course of action in this plan</h2>
+    <div id="actions"></div>
+  </section>
+
+  <section class="card">
+    <h2>Solar</h2>
+    <p class="sub">Dashed: PV forecast the optimizer planned with. Filled: PV production recorded by evcc.</p>
+    <div id="chart-solar" class="chart"></div>
+    <div id="legend-solar" class="legend"></div>
+  </section>
+
+  <section class="card">
+    <h2>Home battery</h2>
+    <p class="sub">Wide light bars: planned battery power. Narrow dark bars: recorded battery power. Charge is positive, discharge negative.</p>
+    <div id="chart-battery" class="chart"></div>
+    <div id="legend-battery" class="legend"></div>
+    <div id="chart-battery-soc" class="chart chart-soc"></div>
+    <div id="legend-battery-soc" class="legend"></div>
+  </section>
+
+  <section class="card">
+    <h2>Car charging</h2>
+    <p class="sub">Wide light bars: planned charging power. Narrow bars: recorded charging power at the loadpoint.</p>
+    <div id="chart-car" class="chart"></div>
+    <div id="legend-car" class="legend"></div>
+    <div id="chart-car-soc" class="chart chart-soc"></div>
+    <div id="legend-car-soc" class="legend"></div>
+  </section>
+
+  <section class="card">
+    <h2>Grid and home consumption</h2>
+    <p class="sub">Dashed: plan. Solid: recorded by evcc. Grid import is positive, export negative.</p>
+    <div id="chart-grid" class="chart"></div>
+    <div id="legend-grid" class="legend"></div>
+  </section>
+
+  <section class="card notes">
+    <h2>Data notes</h2>
+    <ul id="notes"></ul>
+  </section>
+</main>
+<div id="tip" class="tip" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

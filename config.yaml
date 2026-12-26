@@ -1,0 +1,31 @@
+# Configuration for the evcc optimizer plan archive + comparison view.
+# Flat "key: value" YAML. Restart the container after changing this file:
+#   docker compose up -d optimizer-plan-view   (or: docker restart optimizer-plan-view)
+
+# evcc base URL. With host networking, evcc on the same machine is 127.0.0.1:7070.
+evcc_url: http://127.0.0.1:7070
+
+# How often a snapshot of the optimizer plan is saved. Every run saves one,
+# even if the plan did not change.
+archive_interval_minutes: 15
+
+# Save a snapshot right when the service starts (in addition to the interval).
+archive_on_start: true
+
+# Run on clock boundaries (for 15 minutes: :00, :15, :30, :45), like cron.
+# Only applies when the interval divides a day; otherwise runs count from start.
+align_to_clock: true
+
+# Day folders older than this many days are deleted.
+retention_days: 365
+
+# Folder with the snapshots: <archive_dir>/YYYY-MM-DD/HHMMSS.json.gz
+# Inside the container; docker-compose.yml mounts the host folder here.
+archive_dir: /data/optimizer-archive
+
+# Web page. 0.0.0.0 makes it reachable on the LAN and Tailscale.
+listen_address: 0.0.0.0
+listen_port: 7085
+
+# Time zone for day folders and file names.
+timezone: Europe/Berlin

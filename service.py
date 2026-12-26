@@ -1,0 +1,623 @@
+#!/usr/bin/env python3
+"""evcc optimizer plan archive + comparison view, one service.
+
+Two jobs in one process:
+
+1. Archiver (replaces a cron job). Every `archive_interval_minutes` it reads
+   evcc's public GET /api/state and writes one gzip JSON snapshot with only the
+   optimizer plan (the "evopt" object) to
+     <archive_dir>/YYYY-MM-DD/HHMMSS.json.gz   (day and time in the configured timezone)
+   Every run writes a snapshot, even if the plan did not change. Day folders
+   older than `retention_days` are deleted.
+
+2. Comparison view. A small web page to pick a saved snapshot and compare the
+   plan with what evcc recorded over the plan's time window. Actuals are read
+   live from evcc's public GET /api/history/energy?aggregate=15m each time a
+   plan is viewed. The view never writes to the archive or to evcc.
+
+Only evcc's public HTTP API and the snapshot files are used. Standard library only.
+
+Configuration: a YAML file (default /config/config.yaml, override with
+CONFIG_FILE). See config.yaml. Environment variables override the file:
+EVCC_URL, ARCHIVE_DIR, ARCHIVE_INTERVAL_MINUTES, RETENTION_DAYS, PORT, BIND, TZ.
+"""
+import datetime as dt
+import fcntl
+import gzip
+import json
+import os
+import re
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from zoneinfo import ZoneInfo
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+DEFAULTS = {
+    "evcc_url": "http://127.0.0.1:7070",
+    "archive_dir": "/data/optimizer-archive",
+    "archive_interval_minutes": 15,
+    "retention_days": 365,
+    "listen_address": "0.0.0.0",
+    "listen_port": 7085,
+    "timezone": "Europe/Berlin",
+    "archive_on_start": True,
+    "align_to_clock": True,
+}
+
+
+def load_yaml_simple(path):
+    """Minimal YAML reader for a flat 'key: value' mapping (comments allowed)."""
+    out = {}
+    with open(path, encoding="utf-8") as fh:
+        for lineno, raw in enumerate(fh, 1):
+            line = raw.split("#", 1)[0].strip() if not raw.strip().startswith("#") else ""
+            if not line or line == "---":
+                continue
+            if ":" not in line:
+                raise ValueError(f"{path}:{lineno}: expected 'key: value'")
+            key, val = line.split(":", 1)
+            key, val = key.strip(), val.strip()
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in "\"'":
+                val = val[1:-1]
+            elif val.lower() in ("true", "yes", "on"):
+                val = True
+            elif val.lower() in ("false", "no", "off"):
+                val = False
+            else:
+                try:
+                    val = int(val)
+                except ValueError:
+                    try:
+                        val = float(val)
+                    except ValueError:
+                        pass
+            out[key] = val
+    return out
+
+
+def load_config():
+    cfg = dict(DEFAULTS)
+    path = os.environ.get("CONFIG_FILE", "/config/config.yaml")
+    if os.path.isfile(path):
+        loaded = load_yaml_simple(path)
+        unknown = sorted(set(loaded) - set(DEFAULTS))
+        if unknown:
+            print(f"warning: unknown config keys ignored: {unknown}", flush=True)
+        cfg.update({k: v for k, v in loaded.items() if k in DEFAULTS})
+    else:
+        print(f"config file {path} not found, using defaults/environment", flush=True)
+    env_map = {
+        "EVCC_URL": "evcc_url", "ARCHIVE_DIR": "archive_dir",
+        "ARCHIVE_INTERVAL_MINUTES": "archive_interval_minutes",
+        "RETENTION_DAYS": "retention_days", "PORT": "listen_port",
+        "BIND": "listen_address", "TZ": "timezone",
+    }
+    for env, key in env_map.items():
+        if os.environ.get(env):
+            cfg[key] = os.environ[env]
+    cfg["evcc_url"] = str(cfg["evcc_url"]).rstrip("/")
+    cfg["archive_interval_minutes"] = float(cfg["archive_interval_minutes"])
+    cfg["retention_days"] = int(cfg["retention_days"])
+    cfg["listen_port"] = int(cfg["listen_port"])
+    if cfg["archive_interval_minutes"] <= 0:
+        raise ValueError("archive_interval_minutes must be > 0")
+    if cfg["retention_days"] <= 0:
+        raise ValueError("retention_days must be > 0")
+    return cfg
+
+
+CFG = load_config()
+EVCC_URL = CFG["evcc_url"]
+ARCHIVE_DIR = CFG["archive_dir"]
+PORT = CFG["listen_port"]
+BIND = str(CFG["listen_address"])
+TZ = ZoneInfo(str(CFG["timezone"]))
+INTERVAL = dt.timedelta(minutes=CFG["archive_interval_minutes"])
+RETENTION_DAYS = CFG["retention_days"]
+QUARTER = dt.timedelta(minutes=15)
+SNAP_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})/(\d{6})\.json\.gz$")
+
+STATUS = {"lastRun": None, "lastFile": None, "lastErrors": None, "runs": 0, "nextRun": None, "prunedDays": 0}
+STATUS_LOCK = threading.Lock()
+
+
+def log(msg):
+    print(f"{dt.datetime.now(TZ).isoformat(timespec='seconds')} {msg}", flush=True)
+
+
+# ---------------------------------------------------------------- archiver
+
+def prune(now):
+    cutoff = (now - dt.timedelta(days=RETENTION_DAYS)).date()
+    removed = 0
+    if not os.path.isdir(ARCHIVE_DIR):
+        return 0
+    for name in os.listdir(ARCHIVE_DIR):
+        path = os.path.join(ARCHIVE_DIR, name)
+        if not os.path.isdir(path):
+            continue
+        try:
+            day = dt.date.fromisoformat(name)
+        except ValueError:
+            continue
+        if day < cutoff:
+            for f in os.listdir(path):
+                os.remove(os.path.join(path, f))
+            os.rmdir(path)
+            removed += 1
+    return removed
+
+
+def archive_once():
+    """Write one snapshot. Always writes, even when the plan is unchanged."""
+    now = dt.datetime.now(TZ)
+    os.makedirs(ARCHIVE_DIR, exist_ok=True)
+    lock = open(os.path.join(ARCHIVE_DIR, ".lock"), "a")
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            log("archive: another writer holds the lock, skipping this run")
+            return None
+        snap = {"capturedAt": now.isoformat(timespec="seconds"), "source": EVCC_URL + "/api/state"}
+        errors = []
+        try:
+            with urllib.request.urlopen(EVCC_URL + "/api/state", timeout=20) as resp:
+                data = json.load(resp)
+            r = data.get("result", data) if isinstance(data, dict) else {}
+            snap["optimizerPlan"] = r.get("evopt")
+            if not r.get("evopt"):
+                errors.append("evopt (optimizer plan) missing from /api/state")
+        except Exception as exc:  # still write a snapshot so gaps are visible
+            errors.append(f"{type(exc).__name__}: {exc}")
+        if errors:
+            snap["errors"] = errors
+
+        day_dir = os.path.join(ARCHIVE_DIR, now.strftime("%Y-%m-%d"))
+        os.makedirs(day_dir, exist_ok=True)
+        path = os.path.join(day_dir, now.strftime("%H%M%S") + ".json.gz")
+        tmp = path + ".tmp"
+        with gzip.open(tmp, "wt", encoding="utf-8") as fh:
+            json.dump(snap, fh, ensure_ascii=False, separators=(",", ":"))
+        os.replace(tmp, path)
+        pruned = prune(now)
+        rel = os.path.relpath(path, ARCHIVE_DIR)
+        log(f"archive: wrote {rel} ({os.path.getsize(path)} bytes)" + (f" errors={errors}" if errors else "") + (f" pruned_days={pruned}" if pruned else ""))
+        with STATUS_LOCK:
+            STATUS["lastRun"] = snap["capturedAt"]
+            STATUS["lastFile"] = rel
+            STATUS["lastErrors"] = errors or None
+            STATUS["runs"] += 1
+            STATUS["prunedDays"] += pruned
+        return path
+    finally:
+        lock.close()
+
+
+def next_slot(now):
+    """Next run time. Aligned to the clock when the interval divides a day."""
+    secs = INTERVAL.total_seconds()
+    if CFG["align_to_clock"] and secs >= 60 and abs(86400 % secs) < 1e-6:
+        local = now.astimezone(TZ)
+        midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
+        elapsed = (local - midnight).total_seconds()
+        k = int(elapsed // secs) + 1
+        return midnight + dt.timedelta(seconds=k * secs)
+    return now + INTERVAL
+
+
+def scheduler():
+    if CFG["archive_on_start"]:
+        try:
+            archive_once()
+        except Exception as exc:
+            log(f"archive: failed: {type(exc).__name__}: {exc}")
+    while True:
+        nxt = next_slot(dt.datetime.now(TZ))
+        with STATUS_LOCK:
+            STATUS["nextRun"] = nxt.isoformat(timespec="seconds")
+        while True:
+            wait = (nxt - dt.datetime.now(TZ)).total_seconds()
+            if wait <= 0:
+                break
+            time.sleep(min(wait, 30))
+        try:
+            archive_once()
+        except Exception as exc:
+            log(f"archive: failed: {type(exc).__name__}: {exc}")
+        # avoid double runs if the clock barely moved
+        time.sleep(1)
+
+
+
+def parse_time(s):
+    return dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+
+
+def list_snapshots():
+    out = []
+    if not os.path.isdir(ARCHIVE_DIR):
+        return out
+    for day in sorted(os.listdir(ARCHIVE_DIR)):
+        ddir = os.path.join(ARCHIVE_DIR, day)
+        if not os.path.isdir(ddir):
+            continue
+        for name in sorted(os.listdir(ddir)):
+            sid = f"{day}/{name}"
+            if not SNAP_RE.match(sid):
+                continue
+            item = {"id": sid, "day": day, "file": name}
+            try:
+                snap = read_snapshot(sid)
+                plan = snap.get("optimizerPlan") or {}
+                item["capturedAt"] = snap.get("capturedAt")
+                item["planUpdated"] = plan.get("updated")
+                item["status"] = (plan.get("res") or {}).get("status")
+                item["errors"] = snap.get("errors")
+                item["hasPlan"] = bool(plan.get("req") and plan.get("res"))
+            except Exception as exc:
+                item["errors"] = [f"{type(exc).__name__}: {exc}"]
+                item["hasPlan"] = False
+            out.append(item)
+    return out
+
+
+def read_snapshot(sid):
+    if not SNAP_RE.match(sid):
+        raise ValueError("invalid snapshot id")
+    path = os.path.join(ARCHIVE_DIR, sid)
+    with gzip.open(path, "rt", encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def fetch_history(start, end):
+    """Return (series list, source description, error or None)."""
+    q = urllib.parse.urlencode({
+        "aggregate": "15m",
+        "from": start.isoformat(timespec="seconds"),
+        "to": end.isoformat(timespec="seconds"),
+    })
+    url = f"{EVCC_URL}/api/history/energy?{q}"
+    try:
+        with urllib.request.urlopen(url, timeout=20) as resp:
+            data = json.load(resp)
+        if isinstance(data, dict) and "result" in data:
+            data = data["result"]
+        return data, url, None
+    except Exception as exc:
+        return [], url, f"{type(exc).__name__}: {exc}"
+
+
+def floor_quarter(t):
+    t = t.astimezone(TZ)
+    return t.replace(minute=t.minute - t.minute % 15, second=0, microsecond=0)
+
+
+def overlap_seconds(a0, a1, b0, b1):
+    return max(0.0, (min(a1, b1) - max(a0, b0)).total_seconds())
+
+
+def build_plan(snap):
+    plan = snap.get("optimizerPlan") or {}
+    req = plan.get("req") or {}
+    res = plan.get("res") or {}
+    det = plan.get("details") or {}
+    stamps = det.get("timestamp") or []
+    tsr = req.get("time_series") or {}
+    dts = tsr.get("dt") or []
+    n = min(len(stamps), len(dts))
+    slots = []
+    for i in range(n):
+        s = parse_time(stamps[i])
+        slots.append({"start": s, "end": s + dt.timedelta(seconds=dts[i]), "dt": dts[i]})
+    batteries = []
+    details = det.get("batteryDetails") or snap.get("optimizerBatteries") or []
+    resb = res.get("batteries") or []
+    reqb = req.get("batteries") or []
+    for i, b in enumerate(resb):
+        d = details[i] if i < len(details) else {}
+        r = reqb[i] if i < len(reqb) else {}
+        cap_wh = None
+        if d.get("capacity"):
+            cap_wh = float(d["capacity"]) * 1000.0
+        elif r.get("s_max"):
+            cap_wh = float(r["s_max"])
+        batteries.append({
+            "index": i,
+            "type": d.get("type") or ("battery" if (r.get("d_max") or 0) > 0 else "unknown"),
+            "title": d.get("title") or d.get("name") or f"battery {i}",
+            "name": d.get("name"),
+            "capacityKWh": (cap_wh / 1000.0) if cap_wh else None,
+            "capacityWh": cap_wh,
+            "initialWh": r.get("s_initial"),
+            "planGoals": d.get("planGoals") or [],
+            "charge": b.get("charging_power") or [],
+            "discharge": b.get("discharging_power") or [],
+            "soc": b.get("state_of_charge") or [],
+        })
+    return {
+        "updated": plan.get("updated"),
+        "status": res.get("status"),
+        "hosted": plan.get("hosted"),
+        "slots": slots,
+        "ft": tsr.get("ft") or [],
+        "gt": tsr.get("gt") or [],
+        "gridImport": res.get("grid_import") or [],
+        "gridExport": res.get("grid_export") or [],
+        "batteries": batteries,
+        "strategy": req.get("strategy"),
+    }
+
+
+def series_slots(history, group, title=None):
+    out = []
+    for s in history:
+        if s.get("group") != group:
+            continue
+        if title is not None and (s.get("title") or "") != title:
+            continue
+        for x in s.get("data") or []:
+            out.append(x)
+    return out
+
+
+def match_loadpoint(history, battery):
+    """Find the loadpoint series for a vehicle battery detail."""
+    lps = [s for s in history if s.get("group") == "loadpoint"]
+    title = battery.get("title") or ""
+    prefix = re.sub(r"\s*\([^)]*\)\s*$", "", title).strip()
+    for s in lps:
+        if prefix and (s.get("title") or "").strip() == prefix:
+            return s, "title"
+    if len(lps) == 1:
+        return lps[0], "only loadpoint"
+    return None, None
+
+
+def bucketize_plan(plan, buckets, values):
+    """Distribute per-plan-slot energy (Wh) onto quarter buckets by time overlap."""
+    res = [0.0] * len(buckets)
+    for i, slot in enumerate(plan["slots"]):
+        if i >= len(values) or values[i] is None:
+            continue
+        dur = (slot["end"] - slot["start"]).total_seconds()
+        if dur <= 0:
+            continue
+        for j, b in enumerate(buckets):
+            ov = overlap_seconds(slot["start"], slot["end"], b["start"], b["end"])
+            if ov > 0:
+                res[j] += float(values[i]) * ov / dur
+    return res
+
+
+def actual_buckets(buckets, slots, key, plan_start, plan_end, scale=1000.0):
+    """Actual energy per bucket (Wh). None when the slot was not recorded."""
+    by_start = {}
+    for x in slots:
+        by_start[parse_time(x["start"]).astimezone(TZ)] = x
+    out = []
+    for b in buckets:
+        x = by_start.get(b["start"])
+        if x is None or x.get(key) is None:
+            out.append(None)
+        else:
+            out.append(float(x[key]) * scale)
+    # A bucket only partly covered by the plan window: scale the recorded energy
+    # by the covered share, assuming even power inside the quarter hour.
+    for j, b in enumerate(buckets):
+        if out[j] is None:
+            continue
+        full = (b["end"] - b["start"]).total_seconds()
+        cover = overlap_seconds(plan_start, plan_end, b["start"], b["end"])
+        if cover < full - 1:
+            out[j] = out[j] * cover / full
+    return out
+
+
+def soc_points_actual(slots):
+    pts = []
+    for x in slots:
+        if x.get("socTemp") is not None:
+            pts.append([parse_time(x["start"]).isoformat(), float(x["socTemp"])])
+    return pts
+
+
+def compare(sid):
+    snap = read_snapshot(sid)
+    plan = build_plan(snap)
+    notes = []
+    if not plan["slots"]:
+        return {"id": sid, "error": "snapshot has no optimizer plan slots", "snapshot": {"capturedAt": snap.get("capturedAt"), "errors": snap.get("errors")}}
+    pstart = plan["slots"][0]["start"]
+    pend = plan["slots"][-1]["end"]
+
+    # quarter-hour buckets overlapping the plan window
+    buckets = []
+    t = floor_quarter(pstart)
+    while t < pend:
+        buckets.append({"start": t, "end": t + QUARTER})
+        t = t + QUARTER
+
+    hist_from = buckets[0]["start"]
+    hist_to = buckets[-1]["end"]
+    history, hsrc, herr = fetch_history(hist_from, hist_to)
+    if herr:
+        notes.append(f"Actuals unavailable: evcc history could not be read ({herr}).")
+
+    # planned energy per bucket, Wh
+    planned = {
+        "solar": bucketize_plan(plan, buckets, plan["ft"]),
+        "home": bucketize_plan(plan, buckets, plan["gt"]),
+        "gridImport": bucketize_plan(plan, buckets, plan["gridImport"]),
+        "gridExport": bucketize_plan(plan, buckets, plan["gridExport"]),
+    }
+
+    actual = {
+        "solar": actual_buckets(buckets, series_slots(history, "pv"), "energy", pstart, pend),
+        "home": actual_buckets(buckets, series_slots(history, "home"), "energy", pstart, pend),
+        "gridImport": actual_buckets(buckets, series_slots(history, "grid"), "energy", pstart, pend),
+        "gridExport": actual_buckets(buckets, series_slots(history, "grid"), "returnEnergy", pstart, pend),
+    }
+    # home can be missing for a slot that other meters recorded; leave as gap.
+
+    devices = []
+    for b in plan["batteries"]:
+        net_plan = []
+        for i in range(len(plan["slots"])):
+            c = b["charge"][i] if i < len(b["charge"]) else 0
+            d = b["discharge"][i] if i < len(b["discharge"]) else 0
+            net_plan.append((c or 0) - (d or 0))
+        dev = {
+            "index": b["index"],
+            "type": b["type"],
+            "title": b["title"],
+            "capacityKWh": b["capacityKWh"],
+            "planGoals": b["planGoals"],
+            "plannedNetWh": bucketize_plan(plan, buckets, net_plan),
+            "plannedChargeWh": bucketize_plan(plan, buckets, b["charge"]),
+            "plannedDischargeWh": bucketize_plan(plan, buckets, b["discharge"]),
+        }
+        # planned SoC: end-of-slot value, placed at slot end; plus initial at plan start
+        soc = []
+        if b["initialWh"] is not None and b["capacityWh"]:
+            soc.append([pstart.isoformat(), 100.0 * float(b["initialWh"]) / b["capacityWh"]])
+        for i, slot in enumerate(plan["slots"]):
+            if i < len(b["soc"]) and b["capacityWh"]:
+                soc.append([slot["end"].isoformat(), 100.0 * float(b["soc"][i]) / b["capacityWh"]])
+        dev["plannedSoc"] = soc
+
+        if b["type"] == "vehicle":
+            lp, how = match_loadpoint(history, b)
+            if lp is None:
+                dev["actualNetWh"] = [None] * len(buckets)
+                dev["actualSoc"] = []
+                dev["actualSource"] = None
+                notes.append(f"No loadpoint history series could be matched to {b['title']}.")
+            else:
+                charged = actual_buckets(buckets, lp.get("data") or [], "energy", pstart, pend)
+                returned = actual_buckets(buckets, lp.get("data") or [], "returnEnergy", pstart, pend)
+                dev["actualNetWh"] = [None if c is None else c - (r or 0) for c, r in zip(charged, returned)]
+                dev["actualChargeWh"] = charged
+                dev["actualSoc"] = soc_points_actual(lp.get("data") or [])
+                dev["actualSource"] = f"loadpoint \"{lp.get('title')}\" ({how})"
+            if any((x or 0) > 1 for x in b["discharge"]):
+                notes.append(f"{b['title']}: the plan contains vehicle discharging, which is shown as negative power.")
+        else:
+            bs = series_slots(history, "battery")
+            if not bs:
+                dev["actualNetWh"] = [None] * len(buckets)
+                dev["actualSoc"] = []
+                dev["actualSource"] = None
+                if not herr:
+                    notes.append("No battery series in evcc history.")
+            else:
+                ch = actual_buckets(buckets, bs, "energy", pstart, pend)
+                dis = actual_buckets(buckets, bs, "returnEnergy", pstart, pend)
+                dev["actualChargeWh"] = ch
+                dev["actualDischargeWh"] = dis
+                dev["actualNetWh"] = [None if c is None else c - (d or 0) for c, d in zip(ch, dis)]
+                dev["actualSoc"] = soc_points_actual(bs)
+                titles = sorted({s.get("title") or "" for s in history if s.get("group") == "battery"})
+                dev["actualSource"] = "battery " + ", ".join(f"\"{x}\"" for x in titles)
+        devices.append(dev)
+
+    # recorded horizon: end of the latest recorded slot of the pv or grid series
+    recorded_until = None
+    for g in ("pv", "grid", "loadpoint"):
+        for x in series_slots(history, g):
+            e = parse_time(x["end"])
+            if recorded_until is None or e > recorded_until:
+                recorded_until = e
+
+    # partial buckets: bucket not fully inside the plan window
+    out_buckets = []
+    for j, b in enumerate(buckets):
+        cover = overlap_seconds(pstart, pend, b["start"], b["end"])
+        out_buckets.append({
+            "start": b["start"].isoformat(),
+            "end": b["end"].isoformat(),
+            "planSeconds": cover,
+            "bucketSeconds": (b["end"] - b["start"]).total_seconds(),
+            "partial": cover < (b["end"] - b["start"]).total_seconds() - 1,
+        })
+
+    if out_buckets and out_buckets[0]["partial"]:
+        notes.append(
+            "The plan starts inside a quarter hour (" + pstart.astimezone(TZ).strftime("%H:%M:%S") +
+            "). For that first bucket the planned energy covers only the part after the plan start, "
+            "while the recorded energy for that quarter hour is scaled to the same part, assuming even power within it."
+        )
+
+    return {
+        "id": sid,
+        "capturedAt": snap.get("capturedAt"),
+        "planUpdated": plan["updated"],
+        "status": plan["status"],
+        "strategy": plan["strategy"],
+        "window": {"start": pstart.isoformat(), "end": pend.isoformat()},
+        "recordedUntil": recorded_until.isoformat() if recorded_until else None,
+        "historySource": hsrc,
+        "historyError": herr,
+        "buckets": out_buckets,
+        "planned": planned,
+        "actual": actual,
+        "devices": devices,
+        "notes": notes,
+        "snapshotKeys": sorted(snap.keys()),
+    }
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self, *a, **kw):
+        super().__init__(*a, directory=os.path.join(HERE, "static"), **kw)
+
+    def log_message(self, fmt, *args):
+        sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
+
+    def send_json(self, obj, code=200):
+        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        u = urllib.parse.urlparse(self.path)
+        if u.path == "/api/status":
+            with STATUS_LOCK:
+                st = dict(STATUS)
+            st.update({"archiveDir": ARCHIVE_DIR, "evccUrl": EVCC_URL, "intervalMinutes": CFG["archive_interval_minutes"], "retentionDays": RETENTION_DAYS})
+            return self.send_json(st)
+        if u.path == "/api/snapshots":
+            return self.send_json({"archiveDir": ARCHIVE_DIR, "snapshots": list_snapshots()})
+        if u.path == "/api/compare":
+            sid = urllib.parse.parse_qs(u.query).get("id", [""])[0]
+            try:
+                return self.send_json(compare(sid))
+            except FileNotFoundError:
+                return self.send_json({"error": "snapshot not found"}, 404)
+            except Exception as exc:
+                return self.send_json({"error": f"{type(exc).__name__}: {exc}"}, 500)
+        if u.path == "/":
+            self.path = "/index.html"
+        return super().do_GET()
+
+
+def main():
+    os.makedirs(ARCHIVE_DIR, exist_ok=True)
+    threading.Thread(target=scheduler, name="archiver", daemon=True).start()
+    srv = ThreadingHTTPServer((BIND, PORT), Handler)
+    log(f"optimizer plan view on http://{BIND}:{PORT}  archive={ARCHIVE_DIR}  evcc={EVCC_URL}  interval={CFG['archive_interval_minutes']}min  retention={RETENTION_DAYS}d")
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
