@@ -9,10 +9,6 @@ evcc_url: http://127.0.0.1:7070
 # even if the plan did not change.
 archive_interval_minutes: 15
 
-# Unused. Kept so older config files still load.
-# On start, a snapshot is saved only when the current interval has none.
-archive_on_start: false
-
 # Run on clock boundaries (for 15 minutes: :00, :15, :30, :45), like cron.
 # Only applies when the interval divides a day; otherwise runs count from start.
 align_to_clock: true

@@ -93,7 +93,6 @@ container after a change.
 | --- | --- | --- |
 | `evcc_url` | `http://127.0.0.1:7070` | evcc base URL, including the port |
 | `archive_interval_minutes` | `15` | minutes between snapshots |
-| `archive_on_start` | unused | kept so older config files still load. On start, the service saves one snapshot only when the current aligned interval has none. A startup save in that interval counts, so a later restart does not save again. |
 | `github_repo` | `https://github.com/marcklingen/evcc-optimizer-plan-view` | repository used by the Docs link, the Create issue link, and the update check |
 | `align_to_clock` | `true` | save on clock boundaries (:00, :15, :30, :45 for 15 minutes) when the interval divides a day |
 | `retention_days` | `365` | delete day folders older than this |
