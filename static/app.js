@@ -111,18 +111,18 @@ function render(data) {
   const battery = data.devices.find((d) => d.type === "battery");
   const car = data.devices.find((d) => d.type === "vehicle");
   const rows = [];
-  rows.push(overviewRow("Solar", data.planned.solar, data.actual.solar, mask));
+  rows.push(overviewRow("Solar", data.planned.solar, data.actual.solar, mask, "solar"));
   if (battery) {
-    rows.push(overviewRow("Battery charged", battery.plannedChargeWh, battery.actualChargeWh, mask));
-    rows.push(overviewRow("Battery discharged", battery.plannedDischargeWh, battery.actualDischargeWh, mask));
+    rows.push(overviewRow("Battery charged", battery.plannedChargeWh, battery.actualChargeWh, mask, "battery"));
+    rows.push(overviewRow("Battery discharged", battery.plannedDischargeWh, battery.actualDischargeWh, mask, "battery"));
   }
-  if (car) rows.push(overviewRow("Car charged", car.plannedChargeWh, car.actualChargeWh || car.actualNetWh, mask));
-  rows.push(overviewRow("Grid import", data.planned.gridImport, data.actual.gridImport, mask));
+  if (car) rows.push(overviewRow("Car charged", car.plannedChargeWh, car.actualChargeWh || car.actualNetWh, mask, "car"));
+  rows.push(overviewRow("Grid import", data.planned.gridImport, data.actual.gridImport, mask, "grid"));
   for (const demand of data.demands || []) {
     const label = demand.type === "heating"
       ? (demand.title ? `Heating (${demand.title})` : "Heating")
       : (demand.title ? `Other load (${demand.title})` : "Other load");
-    rows.push(overviewRow(label, demand.plannedWh, demand.actualWh, mask));
+    rows.push(overviewRow(label, demand.plannedWh, demand.actualWh, mask, demand.type === "heating" ? "heating" : "load"));
   }
   const from = hhmm(data.window.start);
   const until = data.recordedUntil ? hhmm(data.recordedUntil) : from;
@@ -183,7 +183,17 @@ function overviewSpan(startIso, endIso) {
   return `${stamp(startIso)}–${stamp(endIso)}`;
 }
 
-function overviewRow(label, planned, actual, mask) {
+
+const ROW_ICONS = {
+  solar: `<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="currentColor" d="M24 34c5.514 0 10-4.486 10-10s-4.486-10-10-10-10 4.486-10 10 4.486 10 10 10m6-10c0 3.309-2.691 6-6 6s-6-2.691-6-6 2.691-6 6-6 6 2.691 6 6M22 4h4v6h-4zM22 38h4v6h-4zM4 22h6v4H4zM38 22h6v4h-6zM12.268 7.68l3.464-2 3 5.196-3.464 2zM29.267 37.122l3.465-2 3 5.196-3.465 2zM5.68 32.267l5.195-3 2 3.465-5.195 3zM35.125 15.269l5.196-3 2 3.466-5.196 3zM5.68 15.732l2-3.465 5.196 3-2 3.465zM35.124 32.734l2-3.465 5.196 3-2 3.465zM12.267 40.32l3-5.197 3.464 2-3 5.196zM29.269 10.875l3-5.195 3.465 2-3 5.196z"/></svg>`,
+  battery: `<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="currentColor" d="M35 9.996h-3v-4a2 2 0 00-2-2H18a2 2 0 00-2 2v4h-3a2 2 0 00-2 2v30a2 2 0 002 2h22a2 2 0 002-2v-30a2 2 0 00-2-2zm-15-2h8v2h-8v-2zm13 32H15v-26h18v26z"/><path fill="currentColor" d="M30 38H18v-12h12v12z"/></svg>`,
+  car: `<svg viewBox="0 0 48 48" aria-hidden="true"><circle fill="currentColor" cx="16" cy="26" r="2"/><circle fill="currentColor" cx="32" cy="26" r="2"/><path fill="currentColor" d="M42 18h-3.8c-.5-4.5-4.3-8.1-9-8.1H18.8c-4.7 0-8.5 3.6-9 8.1H6c-1.1 0-2 .9-2 2s.9 2 2 2h2.4c-.3.6-.4 1.3-.4 2v10.4c.2 2 1.9 3.6 4 3.6s3.8-1.6 4-3.6V34h16v.4c.2 2 1.9 3.6 4 3.6s3.8-1.6 4-3.6V24c0-.7-.1-1.4-.3-2H42c1.1 0 2-.9 2-2s-.9-2-2-2m-23.2-4.1h10.5c2.4 0 4.5 1.7 4.9 4.1H13.8c.5-2.4 2.5-4.1 5-4.1M14 30c-1.1 0-2-.9-2-2v-4c0-1.1.9-2 2-2h20c1.1 0 2 .9 2 2v4c0 1.1-.9 2-2 2z"/></svg>`,
+  grid: `<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="currentColor" d="m43.109 14.336-12-8a2 2 0 0 0-.151-.08 2 2 0 0 0-.19-.1 2 2 0 0 0-.255-.079c-.04-.011-.077-.027-.118-.035A2 2 0 0 0 29.981 6h-12a2 2 0 0 0-.378.039c-.05.01-.1.029-.145.042a1.4 1.4 0 0 0-.49.211c-.027.016-.055.025-.081.043h-.008L4.891 14.336A2 2 0 0 0 6 18h10v5.528L8.211 39.106a2 2 0 0 0 2.649 2.7L24 35.549l13.14 6.258a2 2 0 0 0 2.649-2.7L32 23.528V18h10a2 2 0 0 0 1.109-3.664M20 10h8v4h-8Zm-7.394 4L16 11.738V14Zm16.158 12 1.151 2.3L24 31.119 18.085 28.3l1.151-2.3Zm-14.375 9.7 1.911-3.819 3.052 1.453Zm14.263-2.362 3.048-1.457 1.911 3.819ZM28 22h-8v-4h8Zm4-8v-2.263L35.4 14Z"/></svg>`,
+  heating: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 22q-3.35 0-5.675-2.325Q4 17.35 4 14q0-2.825 1.675-5.425q1.675-2.6 4.6-4.55q.55-.375 1.138-.038Q12 4.325 12 5v1.3q0 .85.588 1.425q.587.575 1.437.575q.425 0 .813-.187q.387-.188.687-.538q.2-.25.513-.313q.312-.062.587.138Q18.2 8.525 19.1 10.275q.9 1.75.9 3.725q0 3.35-2.325 5.675Q15.35 22 12 22Zm-6-8q0 1.3.525 2.462q.525 1.163 1.5 2.038Q8 18.375 8 18.275v-.225q0-.8.3-1.5t.875-1.275L12 12.5l2.825 2.775q.575.575.875 1.275q.3.7.3 1.5v.225q0 .1-.025.225q.975-.875 1.5-2.038Q18 15.3 18 14q0-1.25-.462-2.363q-.463-1.112-1.338-1.987q-.5.325-1.05.487q-.55.163-1.125.163q-1.55 0-2.687-1.025Q10.2 8.25 10.025 6.75q-1.95 1.65-2.987 3.512Q6 12.125 6 14Zm6 1.3l-1.425 1.4q-.275.275-.425.625q-.15.35-.15.725q0 .8.588 1.375Q11.175 20 12 20t1.413-.575Q14 18.85 14 18.05q0-.4-.15-.738q-.15-.337-.425-.612Z"/></svg>`,
+  load: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M18 15v-2h2q.425 0 .712.287q.288.288.288.713t-.288.712Q20.425 15 20 15Zm0 4v-2h2q.425 0 .712.288q.288.287.288.712t-.288.712Q20.425 19 20 19Zm-4 1q-.825 0-1.412-.587Q12 18.825 12 18h-2v-4h2q0-.825.588-1.413Q13.175 12 14 12h2q.425 0 .712.287q.288.288.288.713v6q0 .425-.288.712Q16.425 20 16 20Zm-7-3q-1.65 0-2.825-1.175Q3 14.65 3 13q0-1.65 1.175-2.825Q5.35 9 7 9h1.5q.625 0 1.062-.438Q10 8.125 10 7.5t-.438-1.062Q9.125 6 8.5 6H5q-.425 0-.713-.287Q4 5.425 4 5t.287-.713Q4.575 4 5 4h3.5q1.45 0 2.475 1.025Q12 6.05 12 7.5q0 1.45-1.025 2.475Q9.95 11 8.5 11H7q-.825 0-1.412.587Q5 12.175 5 13q0 .825.588 1.412Q6.175 15 7 15h2v2Z"/></svg>`,
+};
+
+function overviewRow(label, planned, actual, mask, icon) {
   const full = sumWhere(planned || [], (planned || []).map(() => true));
   const p = sumWhere(planned || [], mask);
   const a = sumWhere(actual || [], mask);
@@ -192,7 +202,7 @@ function overviewRow(label, planned, actual, mask) {
   const diffText = a.n ? (diff >= 0 ? "+" : "") + kwh(diff) : "–";
   return {
     missing: a.missing || 0,
-    html: `<tr><th scope="row">${label}</th><td>${kwh(full.sum)}</td><td class="elapsed-start">${kwh(p.sum)}</td><td>${actualText}</td><td>${diffText}</td></tr>`,
+    html: `<tr><th scope="row"><span class="row-label">${icon && ROW_ICONS[icon] ? `<span class="row-icon">${ROW_ICONS[icon]}</span>` : ""}${label}</span></th><td>${kwh(full.sum)}</td><td class="elapsed-start">${kwh(p.sum)}</td><td>${actualText}</td><td>${diffText}</td></tr>`,
   };
 }
 
