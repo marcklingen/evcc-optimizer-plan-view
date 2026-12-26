@@ -6,3 +6,7 @@
 2. Mock evcc: `/api/state` returns `{"result":{"evopt": <optimizerPlan>}}`. `/api/history/energy` returns `{"result": <history>}` limited to the requested `from`/`to`.
 3. Run the service against that mock and archive, then open `/?snapshot=2026-06-20/060000.json.gz` in the light theme.
 4. Capture a full-page desktop screenshot, about 1440 px wide at 2x, and save it as `docs/screenshot.png`.
+
+# Releases
+
+Usually just iterate. When a work package seems done, nudge the user to cut a new release. They may decline, so release only after the user confirms.
