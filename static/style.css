@@ -307,8 +307,8 @@ select { border-radius: 6px; }
 
 .chart svg { touch-action: pan-y; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 
-.overview .overview-unit { display: none; text-align: left; }
+.overview .overview-unit { visibility: hidden; text-align: left; }
 @media (max-width: 760px) {
   .overview .unit { display: none; }
-  .overview .overview-unit { display: table-cell; }
+  .overview .overview-unit { visibility: visible; }
 }
