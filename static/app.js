@@ -2,13 +2,13 @@ const COLORS = {
   solarPlan: "#ffcc00",
   solarActual: "#0fde41",
   battery: "#0ba631",
-  car: "#60a5fa",
-  carActual: "#2563eb",
-  grid: "#28293e",
-  gridPlan: "#6d6e82",
-  home: "#c2410c",
-  homePlan: "#f0a15a",
-  muted: "#93949e",
+  car: "var(--car)",
+  carActual: "var(--car-actual)",
+  grid: "var(--evcc-grid)",
+  gridPlan: "var(--grid-plan)",
+  home: "var(--home)",
+  homePlan: "var(--home-plan)",
+  muted: "var(--muted)",
 };
 const state = { snapshots: [], current: null, timeZone: "Europe/Berlin" };
 const $ = (id) => document.getElementById(id);
@@ -42,12 +42,19 @@ function toKW(wh, b) {
   return h > 0 ? wh / 1000 / h : null;
 }
 
+
+function dayOptionLabel(day) {
+  const [y, m, d] = String(day).split("-").map(Number);
+  if (!y || !m || !d) return day;
+  return new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+}
+
 async function loadSnapshots() {
   const res = await fetch("api/snapshots");
   const data = await res.json();
   state.snapshots = (data.snapshots || []).filter((s) => s.hasPlan);
   const days = [...new Set(state.snapshots.map((s) => s.day))];
-  $("day").innerHTML = days.map((d) => `<option value="${d}">${d}</option>`).join("");
+  $("day").innerHTML = days.map((d) => `<option value="${d}">${dayOptionLabel(d)}</option>`).join("");
   const want = new URLSearchParams(location.search).get("snapshot");
   const chosen = state.snapshots.find((s) => s.id === want) || state.snapshots[state.snapshots.length - 1];
   if (!chosen) { $("meta").textContent = "No saved optimizer plans found."; return; }
@@ -118,7 +125,7 @@ function render(data) {
   if (battery) {
     barChart($("chart-battery"), $("legend-battery"), data, [
       { name: "Battery plan", color: COLORS.battery, values: battery.plannedNetWh.map((v, i) => toKW(v, data.buckets[i])), opacity: 0.35 },
-      { name: "Battery actual", color: "#076f20", values: battery.actualNetWh.map((v, i) => toKW(v, data.buckets[i])), opacity: 1 },
+      { name: "Battery actual", color: "var(--battery-actual)", values: battery.actualNetWh.map((v, i) => toKW(v, data.buckets[i])), opacity: 1 },
     ]);
     socChart($("chart-battery-soc"), $("legend-battery-soc"), data, battery, COLORS.battery, "Battery");
   } else {
@@ -192,7 +199,10 @@ function chartFrame(el, data, yMin, yMax) {
 }
 function svgEl(name, attrs, text) {
   const e = document.createElementNS("http://www.w3.org/2000/svg", name);
-  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  for (const [k, v] of Object.entries(attrs)) {
+    if ((k === "fill" || k === "stroke") && String(v).startsWith("var(")) e.style.setProperty(k, v);
+    else e.setAttribute(k, v);
+  }
   if (text != null) e.textContent = text;
   return e;
 }
@@ -207,7 +217,7 @@ function axes(svg, f, data, yMin, yMax, unit) {
   for (let i = 0; i <= 4; i++) {
     const t = yMin + (yMax - yMin) * i / 4;
     const yy = f.y(t);
-    svg.appendChild(svgEl("line", { x1: f.m.left, x2: f.m.left + f.iw, y1: yy, y2: yy, stroke: "#e6e6ee" }));
+    svg.appendChild(svgEl("line", { x1: f.m.left, x2: f.m.left + f.iw, y1: yy, y2: yy, stroke: "var(--line)" }));
     svg.appendChild(svgEl("text", { x: f.W - 4, y: yy + 4, "text-anchor": "end", fill: COLORS.muted, "font-size": 11 }, formatTick(t, span)));
   }
   data.buckets.forEach((b, i) => {
@@ -418,9 +428,25 @@ async function loadVersion() {
     const data = await res.json();
     if (data.version) $("version").textContent = data.version;
     if (data.timezone) state.timeZone = data.timezone;
-    if (data.githubRepo) $("issue-link").href = data.githubRepo.replace(/\/$/, "") + "/issues/new";
+    if (data.githubRepo) $("issue-link").href = data.githubRepo.replace(/\/$/, "") + "/issues/new/choose";
   } catch (err) {
     /* keep the version and timezone already in the page */
   }
 }
+async function loadUpdate() {
+  try {
+    const res = await fetch("api/update");
+    const data = await res.json();
+    const link = $("update-link");
+    if (data.updateAvailable && data.releasesUrl) {
+      link.href = data.releasesUrl;
+      link.hidden = false;
+    } else {
+      link.hidden = true;
+    }
+  } catch (err) {
+    $("update-link").hidden = true;
+  }
+}
 loadVersion().then(loadSnapshots);
+loadUpdate();

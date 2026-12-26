@@ -3,3 +3,4 @@
 optimizer-archive
 screenshots
 *.md
+!README.md

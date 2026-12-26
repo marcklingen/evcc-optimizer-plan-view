@@ -8,22 +8,21 @@
 </head>
 <body>
 <header class="navbar">
-  <div class="nav-brand">
-    <div class="brand">EVCC <span>Optimizer plan vs. actual</span></div>
-    <div class="version" id="version">0.1.1</div>
-  </div>
-  <div class="nav-picker">
-    <label>Day
-      <select id="day"></select>
-    </label>
-    <label>Saved plan
-      <span class="snap-nav">
+  <div class="nav-inner">
+    <div class="nav-brand">
+      <div class="brand">EVCC <span>Optimizer plan vs. actual</span> <span class="version" id="version">0.1.2</span><a class="update-link" id="update-link" hidden target="_blank" rel="noopener noreferrer">Update available</a></div>
+    </div>
+    <div class="nav-picker">
+      <select id="day" aria-label="Day"></select>
+      <div class="snap-nav">
         <button id="prev" type="button" title="Previous plan" aria-label="Previous plan">‹</button>
-        <select id="snap"></select>
+        <select id="snap" aria-label="Saved plan"></select>
         <button id="next" type="button" title="Next plan" aria-label="Next plan">›</button>
-      </span>
-    </label>
-    <a class="issue-link" id="issue-link" href="https://github.com/marcklingen/evcc-optimizer-plan-view/issues/new" target="_blank" rel="noopener noreferrer">Create issue on GitHub</a>
+      </div>
+      <span class="nav-sep" aria-hidden="true"></span>
+      <a class="issue-link" id="docs-link" href="README.md">Docs</a>
+      <a class="issue-link" id="issue-link" href="https://github.com/marcklingen/evcc-optimizer-plan-view/issues/new/choose" target="_blank" rel="noopener noreferrer">Create issue</a>
+    </div>
   </div>
 </header>
 <main>

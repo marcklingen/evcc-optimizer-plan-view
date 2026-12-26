@@ -7,6 +7,7 @@ LABEL org.opencontainers.image.title="evcc-optimizer-plan-view" \
 WORKDIR /srv
 COPY service.py /srv/service.py
 COPY VERSION /srv/VERSION
+COPY README.md /srv/README.md
 COPY static /srv/static
 # Default configuration; mount your own config.yaml at /config/config.yaml to override.
 COPY config.yaml /config/config.yaml

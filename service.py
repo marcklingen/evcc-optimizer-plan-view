@@ -135,6 +135,84 @@ def read_version():
 
 VERSION = read_version()
 
+SEMVER_RE = re.compile(r"^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
+UPDATE_CACHE = {"at": 0.0, "value": None}
+UPDATE_LOCK = threading.Lock()
+UPDATE_TTL = 30 * 60
+
+
+def parse_semver(text):
+    match = SEMVER_RE.match(str(text or "").strip())
+    if not match:
+        return None
+    return tuple(int(part) for part in match.groups())
+
+
+def github_releases_url():
+    return str(CFG["github_repo"]).rstrip("/") + "/releases"
+
+
+def latest_stable_release():
+    repo = str(CFG["github_repo"]).rstrip("/")
+    marker = "github.com/"
+    if marker not in repo:
+        return None
+    slug = repo.split(marker, 1)[1].strip("/")
+    if slug.count("/") != 1:
+        return None
+    url = f"https://api.github.com/repos/{slug}/releases?per_page=100"
+    req = urllib.request.Request(url, headers={
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "evcc-optimizer-plan-view",
+    })
+    with urllib.request.urlopen(req, timeout=8) as resp:
+        releases = json.load(resp)
+    if not isinstance(releases, list):
+        return None
+    best = None
+    best_name = None
+    for rel in releases:
+        if not isinstance(rel, dict):
+            continue
+        if rel.get("draft") or rel.get("prerelease"):
+            continue
+        parsed = parse_semver(rel.get("tag_name"))
+        if parsed is None:
+            continue
+        if best is None or parsed > best:
+            best = parsed
+            best_name = ".".join(str(n) for n in parsed)
+    return best_name
+
+
+def update_status():
+    now = time.time()
+    with UPDATE_LOCK:
+        cached = UPDATE_CACHE["value"]
+        if cached is not None and now - UPDATE_CACHE["at"] < UPDATE_TTL:
+            return cached
+    current = parse_semver(VERSION)
+    latest = None
+    error = None
+    try:
+        latest = latest_stable_release()
+    except Exception as exc:
+        error = type(exc).__name__
+    available = bool(current and latest and parse_semver(latest) > current)
+    value = {
+        "current": VERSION,
+        "latest": latest,
+        "updateAvailable": available,
+        "releasesUrl": github_releases_url(),
+    }
+    if error:
+        value["error"] = error
+    with UPDATE_LOCK:
+        UPDATE_CACHE["at"] = now
+        UPDATE_CACHE["value"] = value
+    return value
+
+
 STATUS = {"lastRun": None, "lastFile": None, "lastErrors": None, "runs": 0, "nextRun": None, "prunedDays": 0}
 STATUS_LOCK = threading.Lock()
 
@@ -597,6 +675,19 @@ class Handler(SimpleHTTPRequestHandler):
     def log_message(self, fmt, *args):
         sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
 
+    def send_readme(self):
+        path = os.path.join(HERE, "README.md")
+        try:
+            body = open(path, "rb").read()
+        except OSError:
+            self.send_error(404, "README not found")
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def send_json(self, obj, code=200):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
@@ -613,6 +704,8 @@ class Handler(SimpleHTTPRequestHandler):
                 st = dict(STATUS)
             st.update({"archiveDir": ARCHIVE_DIR, "evccUrl": EVCC_URL, "intervalMinutes": CFG["archive_interval_minutes"], "retentionDays": RETENTION_DAYS, "version": VERSION, "githubRepo": str(CFG["github_repo"]).rstrip("/"), "timezone": str(CFG["timezone"])})
             return self.send_json(st)
+        if u.path == "/api/update":
+            return self.send_json(update_status())
         if u.path == "/api/snapshots":
             return self.send_json({"archiveDir": ARCHIVE_DIR, "snapshots": list_snapshots()})
         if u.path == "/api/compare":
@@ -623,6 +716,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({"error": "snapshot not found"}, 404)
             except Exception as exc:
                 return self.send_json({"error": f"{type(exc).__name__}: {exc}"}, 500)
+        if u.path in ("/README.md", "/docs", "/docs/"):
+            return self.send_readme()
         if u.path == "/":
             self.path = "/index.html"
         return super().do_GET()
