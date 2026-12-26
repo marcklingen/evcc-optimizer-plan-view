@@ -837,6 +837,14 @@ class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=os.path.join(HERE, "static"), **kw)
 
+    def end_headers(self):
+        # App files must be revalidated, so a normal refresh loads the latest version.
+        # API responses already send Cache-Control: no-store.
+        if not getattr(self, "_api_response", False):
+            self.send_header("Cache-Control", "no-cache")
+        self._api_response = False
+        super().end_headers()
+
     def log_message(self, fmt, *args):
         sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
 
@@ -859,6 +867,7 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self._api_response = True
         self.end_headers()
         self.wfile.write(body)
 
