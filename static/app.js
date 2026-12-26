@@ -517,9 +517,17 @@ function socChart(el, leg, data, dev, color, label) {
     return v.toLocaleString("de-DE", { maximumFractionDigits: 1 }) + "\u00a0%";
   });
 }
+function hideHoverCards() {
+  const tip = $("tip");
+  if (tip) tip.hidden = true;
+  document.querySelectorAll(".hover-line").forEach((line) => line.setAttribute("visibility", "hidden"));
+}
+window.addEventListener("scroll", hideHoverCards, { passive: true, capture: true });
+document.addEventListener("touchstart", () => hideHoverCards(), { passive: true, capture: true });
+
 function hover(el, svg, f, data, series, format) {
   const tip = $("tip");
-  const line = svgEl("line", { stroke: COLORS.muted, "stroke-opacity": 0.45, y1: f.m.top, y2: f.m.top + f.ih, visibility: "hidden" });
+  const line = svgEl("line", { class: "hover-line", stroke: COLORS.muted, "stroke-opacity": 0.45, y1: f.m.top, y2: f.m.top + f.ih, visibility: "hidden" });
   svg.appendChild(line);
   const showAt = (clientX, clientY, touch) => {
     const rect = svg.getBoundingClientRect();
@@ -544,8 +552,16 @@ function hover(el, svg, f, data, series, format) {
     tip.style.top = top + "px";
   };
   const hide = () => { line.setAttribute("visibility", "hidden"); tip.hidden = true; };
-  svg.addEventListener("mousemove", (ev) => showAt(ev.clientX, ev.clientY, false));
-  svg.addEventListener("mouseleave", hide);
+  // Use pointer events, not mousemove. iOS Safari sends mouse events after a touch,
+  // and those never get a mouseleave, which left the hover card stuck on screen.
+  svg.addEventListener("pointermove", (ev) => {
+    if (ev.pointerType !== "mouse") return;
+    showAt(ev.clientX, ev.clientY, false);
+  });
+  svg.addEventListener("pointerleave", (ev) => {
+    if (ev.pointerType !== "mouse") return;
+    hide();
+  });
 
   let holdTimer = null;
   let inspecting = false;
@@ -557,6 +573,7 @@ function hover(el, svg, f, data, series, format) {
   const clearHold = () => { clearTimeout(holdTimer); holdTimer = null; };
   svg.addEventListener("pointerdown", (ev) => {
     if (ev.pointerType === "mouse") return;
+    hideHoverCards();
     pointerId = ev.pointerId;
     startX = lastX = ev.clientX;
     startY = lastY = ev.clientY;
