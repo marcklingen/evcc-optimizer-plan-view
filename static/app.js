@@ -491,14 +491,39 @@ function socChart(el, leg, data, dev, color, label) {
   draw(plan, true);
   draw(act, false);
   legend(leg, series);
+  const socAt = (pts, t0, t1) => {
+    let before = null;
+    let inside = null;
+    for (const [t, v] of pts) {
+      if (t <= t0) before = v;
+      else if (t < t1) { if (inside == null) inside = v; }
+      else break;
+    }
+    return before != null ? before : inside;
+  };
+  const bucketSoc = (pts) => data.buckets.map((b) => {
+    if (!pts.length) return null;
+    const t0 = new Date(b.start).getTime();
+    const t1 = new Date(b.end).getTime();
+    const drawnUntil = pts[pts.length - 1][0] + 15 * 60 * 1000;
+    if (t0 >= drawnUntil || t1 <= pts[0][0]) return null;
+    return socAt(pts, t0, t1);
+  });
+  series[0].values = bucketSoc(plan);
+  series[1].values = bucketSoc(act);
+  const n = data.buckets.length;
+  hover(el, svg, { W, m, ih, n, bw: iw / n, x: (i) => m.left + (i + 0.5) * iw / n }, data, series, (v) => {
+    if (v == null || Number.isNaN(v)) return "–";
+    return v.toLocaleString("de-DE", { maximumFractionDigits: 1 }) + "\u00a0%";
+  });
 }
 function hover(el, svg, f, data, series, format) {
   const tip = $("tip");
   const line = svgEl("line", { stroke: COLORS.muted, "stroke-opacity": 0.45, y1: f.m.top, y2: f.m.top + f.ih, visibility: "hidden" });
   svg.appendChild(line);
-  svg.addEventListener("mousemove", (ev) => {
+  const showAt = (clientX, clientY, touch) => {
     const rect = svg.getBoundingClientRect();
-    const px = (ev.clientX - rect.left) * (f.W / rect.width);
+    const px = (clientX - rect.left) * (f.W / rect.width);
     let i = Math.floor((px - f.m.left) / f.bw);
     i = Math.max(0, Math.min(f.n - 1, i));
     line.setAttribute("x1", f.x(i));
@@ -509,10 +534,62 @@ function hover(el, svg, f, data, series, format) {
     const rows = series.map((s) => `<tr><td>${escapeHtml(s.name)}</td><td class="n">${fmt(s.values[i])}</td></tr>`).join("");
     tip.innerHTML = `<div class="h">${dayLabel(b.start)} ${hhmm(b.start)}–${hhmm(b.end)}</div><table>${rows}</table>`;
     tip.hidden = false;
-    tip.style.left = Math.min(window.innerWidth - 240, ev.clientX + 14) + "px";
-    tip.style.top = (ev.clientY + 14) + "px";
+    const tipW = tip.offsetWidth || 220;
+    const tipH = tip.offsetHeight || 80;
+    let left = clientX + 14;
+    let top = touch ? clientY - tipH - 16 : clientY + 14;
+    left = Math.max(8, Math.min(window.innerWidth - tipW - 8, left));
+    top = Math.max(8, Math.min(window.innerHeight - tipH - 8, top));
+    tip.style.left = left + "px";
+    tip.style.top = top + "px";
+  };
+  const hide = () => { line.setAttribute("visibility", "hidden"); tip.hidden = true; };
+  svg.addEventListener("mousemove", (ev) => showAt(ev.clientX, ev.clientY, false));
+  svg.addEventListener("mouseleave", hide);
+
+  let holdTimer = null;
+  let inspecting = false;
+  let pointerId = null;
+  let startX = 0;
+  let startY = 0;
+  let lastX = 0;
+  let lastY = 0;
+  const clearHold = () => { clearTimeout(holdTimer); holdTimer = null; };
+  svg.addEventListener("pointerdown", (ev) => {
+    if (ev.pointerType === "mouse") return;
+    pointerId = ev.pointerId;
+    startX = lastX = ev.clientX;
+    startY = lastY = ev.clientY;
+    inspecting = false;
+    clearHold();
+    holdTimer = setTimeout(() => {
+      inspecting = true;
+      try { svg.setPointerCapture(pointerId); } catch (err) {}
+      showAt(lastX, lastY, true);
+    }, 350);
   });
-  svg.addEventListener("mouseleave", () => { line.setAttribute("visibility", "hidden"); tip.hidden = true; });
+  svg.addEventListener("pointermove", (ev) => {
+    if (ev.pointerType === "mouse") return;
+    lastX = ev.clientX;
+    lastY = ev.clientY;
+    if (!inspecting) {
+      if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 10) clearHold();
+      return;
+    }
+    showAt(ev.clientX, ev.clientY, true);
+  });
+  const endTouch = (ev) => {
+    if (ev.pointerType === "mouse") return;
+    clearHold();
+    if (!inspecting) return;
+    inspecting = false;
+    hide();
+  };
+  svg.addEventListener("pointerup", endTouch);
+  svg.addEventListener("pointercancel", endTouch);
+  svg.addEventListener("touchmove", (ev) => {
+    if (inspecting) ev.preventDefault();
+  }, { passive: false });
 }
 $("day").addEventListener("change", () => { fillSnaps($("day").value); loadCompare($("snap").value); });
 $("snap").addEventListener("change", () => loadCompare($("snap").value));

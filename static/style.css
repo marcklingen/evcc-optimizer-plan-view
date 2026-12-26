@@ -135,11 +135,12 @@ select { border-radius: 6px; }
   min-height: 64px;
   padding: 0 8px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 16px 24px;
+  gap: 8px 24px;
 }
-.nav-brand { min-width: 0; }
+.nav-brand { min-width: max-content; }
 .nav-brand .brand { font-size: 22px; line-height: 1; white-space: nowrap; display: flex; align-items: baseline; gap: 10px; }
 .nav-brand .brand span { margin-left: 0; }
 .version { color: var(--muted); font-size: 12px; font-weight: normal; letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums; }
@@ -279,3 +280,32 @@ select { border-radius: 6px; }
   }
   .snap-nav .step-btn svg { width: 16px; height: 13px; }
 }
+
+/* When the title and controls cannot share one line, stack and center them. */
+.navbar { container-type: inline-size; }
+@container (max-width: 1199px) {
+  .nav-inner {
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding-top: 10px;
+    padding-bottom: 12px;
+    gap: 8px;
+  }
+  .nav-brand {
+    width: 100%;
+    margin: 0;
+    display: flex;
+    justify-content: center;
+  }
+  .nav-brand .brand { justify-content: center; text-align: center; }
+  .nav-picker {
+    width: auto;
+    max-width: 100%;
+    margin: 0;
+    justify-content: center;
+    flex-wrap: wrap;
+  }
+}
+
+.chart svg { touch-action: pan-y; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }

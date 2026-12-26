@@ -93,7 +93,8 @@ container after a change.
 | --- | --- | --- |
 | `evcc_url` | `http://127.0.0.1:7070` | evcc base URL, including the port |
 | `archive_interval_minutes` | `15` | minutes between snapshots |
-| `archive_on_start` | unused | kept for older config files. On start, the service saves one snapshot only when the current interval has none, including an earlier startup save. |
+| `archive_on_start` | unused | kept so older config files still load. On start, the service saves one snapshot only when the current aligned interval has none. A startup save in that interval counts, so a later restart does not save again. |
+| `github_repo` | `https://github.com/marcklingen/evcc-optimizer-plan-view` | repository used by the Docs link, the Create issue link, and the update check |
 | `align_to_clock` | `true` | save on clock boundaries (:00, :15, :30, :45 for 15 minutes) when the interval divides a day |
 | `retention_days` | `365` | delete day folders older than this |
 | `archive_dir` | `/data/optimizer-archive` | snapshot folder inside the container |
@@ -110,7 +111,8 @@ Environment variables override the file: `EVCC_URL`, `ARCHIVE_DIR`,
 - `/` the page. `?snapshot=YYYY-MM-DD/HHMMSS.json.gz` opens one snapshot directly.
 - `/api/snapshots` saved snapshots
 - `/api/compare?id=YYYY-MM-DD/HHMMSS.json.gz` plan and recorded values for one snapshot
-- `/api/status` archiver status: last run, last file, next run, settings
+- `/api/status` archiver status: last run, last file, next run, settings, version
+- `/api/update` whether a newer stable GitHub release exists
 
 ## Data used by the comparison
 
@@ -122,6 +124,12 @@ Environment variables override the file: `EVCC_URL`, `ARCHIVE_DIR`,
 - Recorded values, 15-minute meter slots in kWh from `/api/history/energy`:
   `pv`, `battery` (charge, discharge, charge level), `grid` (import, export),
   `home`, `loadpoint` (charged energy, vehicle charge level).
+- Several PV meters are summed, and several home batteries are summed. Several
+  vehicles are summed into one car.
+- If the plan contains heating or another unmodelled load in
+  `details.demandDetails`, that demand is shown separately.
+- The energy price chart shows the grid import price `req.time_series.p_N` and
+  the grid export price `req.time_series.p_E`, in ct/kWh.
 
 ## Limitations
 
@@ -148,13 +156,23 @@ Environment variables override the file: `EVCC_URL`, `ARCHIVE_DIR`,
 The GitHub Actions workflow `.github/workflows/docker-publish.yml` builds the
 image for `linux/amd64`, `linux/arm64` and `linux/arm/v7` and publishes it to the
 GitHub Container Registry as `ghcr.io/<owner>/<repo>`. Pushes to `main` get the
-`latest` tag, version tags such as `v1.0.0` get version tags. After the first
-publish, set the package visibility to public in the GitHub package settings if
-others should pull it without logging in.
+`latest` tag. A tag such as `v0.1.2` publishes that version and the matching
+`major.minor` tag. Pull requests build the image but do not publish it.
+The workflow checks that `service.py` compiles. It does not run a separate test suite.
+
+Making the repository public does not by itself make the container package
+public. After the first publish, set the package visibility to public in the
+GitHub package settings if others should pull `latest` without logging in.
 
 ## Version
 
-The version is the contents of the `VERSION` file. The first release is `0.1.0`. The page shows it under the name. Tag a release as `v0.1.0` when publishing.
+The version is the contents of the `VERSION` file, currently `0.1.2`. The page shows it under the name.
+
+To publish a release, set `VERSION`, then publish a GitHub release whose tag is
+that version with a `v` prefix, for example `v0.1.2`. Pushing the tag builds the
+versioned image. The page's update hint compares the running version with
+published GitHub releases. It ignores drafts, prereleases, and tags that are not
+plain `major.minor.patch`. A git tag that is not a GitHub release does not count.
 
 ## License
 
