@@ -83,3 +83,13 @@ select { border-radius: 6px; }
 .table-scroll { overflow-x: auto; }
 td.nowrap, table.actions td:nth-child(4) { white-space: nowrap; }
 .pill { white-space: nowrap; }
+/* Phones: show each planned action as a small block instead of a wide table */
+@media (max-width: 640px) {
+  table.actions thead { display: none; }
+  table.actions, table.actions tbody, table.actions tr, table.actions td { display: block; width: 100%; }
+  table.actions tr { padding: 6px 0; border-bottom: 1px solid var(--line); }
+  table.actions td { border: 0; padding: 1px 0; }
+  table.actions td:nth-child(2), table.actions td:nth-child(3), table.actions td:nth-child(4) { display: inline; margin-right: 8px; color: var(--text); }
+  table.actions td:nth-child(3)::before { content: "planned "; color: var(--muted); }
+  table.actions td:nth-child(5) { margin-top: 3px; }
+}
