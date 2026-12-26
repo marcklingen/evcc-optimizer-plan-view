@@ -48,7 +48,6 @@ DEFAULTS = {
     "timezone": "Europe/Berlin",
     "archive_on_start": False,
     "align_to_clock": True,
-    "github_repo": "https://github.com/marcklingen/evcc-optimizer-plan-view",
 }
 
 
@@ -113,6 +112,7 @@ def load_config():
     return cfg
 
 
+GITHUB_REPO = "https://github.com/marcklingen/evcc-optimizer-plan-view"
 CFG = load_config()
 EVCC_URL = CFG["evcc_url"]
 ARCHIVE_DIR = CFG["archive_dir"]
@@ -149,11 +149,11 @@ def parse_semver(text):
 
 
 def github_releases_url():
-    return str(CFG["github_repo"]).rstrip("/") + "/releases"
+    return GITHUB_REPO.rstrip("/") + "/releases"
 
 
 def latest_stable_release():
-    repo = str(CFG["github_repo"]).rstrip("/")
+    repo = GITHUB_REPO.rstrip("/")
     marker = "github.com/"
     if marker not in repo:
         return None
@@ -945,7 +945,7 @@ class Handler(SimpleHTTPRequestHandler):
         if u.path == "/api/status":
             with STATUS_LOCK:
                 st = dict(STATUS)
-            st.update({"archiveDir": ARCHIVE_DIR, "evccUrl": EVCC_URL, "intervalMinutes": CFG["archive_interval_minutes"], "retentionDays": RETENTION_DAYS, "version": VERSION, "githubRepo": str(CFG["github_repo"]).rstrip("/"), "timezone": str(CFG["timezone"])})
+            st.update({"archiveDir": ARCHIVE_DIR, "evccUrl": EVCC_URL, "intervalMinutes": CFG["archive_interval_minutes"], "retentionDays": RETENTION_DAYS, "version": VERSION, "githubRepo": GITHUB_REPO.rstrip("/"), "timezone": str(CFG["timezone"])})
             return self.send_json(st)
         if u.path == "/api/update":
             return self.send_json(update_status())

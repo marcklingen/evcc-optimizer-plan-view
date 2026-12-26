@@ -27,5 +27,3 @@ listen_port: 7085
 # Time zone for day folders and file names.
 timezone: Europe/Berlin
 
-# GitHub repository used by the Docs link, the Create issue link, and the update check.
-github_repo: https://github.com/marcklingen/evcc-optimizer-plan-view

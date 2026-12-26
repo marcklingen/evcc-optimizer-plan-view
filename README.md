@@ -60,7 +60,6 @@ All settings are in `config.yaml`, mounted at `/config/config.yaml`. Restart the
 | --- | --- | --- |
 | `evcc_url` | `http://127.0.0.1:7070` | evcc base URL, including the port |
 | `archive_interval_minutes` | `15` | minutes between snapshots |
-| `github_repo` | `https://github.com/marcklingen/evcc-optimizer-plan-view` | repository used by the Docs link, the Create issue link, and the update check |
 | `align_to_clock` | `true` | save on clock boundaries (:00, :15, :30, :45 for 15 minutes) when the interval divides a day |
 | `retention_days` | `365` | delete day folders older than this |
 | `archive_dir` | `/data/optimizer-archive` | snapshot folder inside the container |
