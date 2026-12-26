@@ -26,6 +26,10 @@ function kwh(wh) {
   if (wh == null || Number.isNaN(wh)) return "–";
   return (wh / 1000).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + "\u00a0kWh";
 }
+function priceCt(v) {
+  if (v == null || Number.isNaN(v)) return "–";
+  return v.toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + "\u00a0ct/kWh";
+}
 function power(kw) {
   if (kw == null || Number.isNaN(kw)) return "–";
   const w = kw * 1000;
@@ -71,15 +75,50 @@ function fillSnaps(day, selected) {
   }).join("");
   if (selected) $("snap").value = selected;
 }
+const COMPARE_CACHE_KEY = "optimizer-plan-view-compare";
+const COMPARE_CACHE_LIMIT = 80;
+
+function readCompareCache() {
+  try {
+    const raw = localStorage.getItem(COMPARE_CACHE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch (err) {
+    return {};
+  }
+}
+
+function writeCompareCache(id, data) {
+  try {
+    const cache = readCompareCache();
+    cache[id] = { at: Date.now(), data };
+    const ids = Object.keys(cache).sort((a, b) => (cache[b].at || 0) - (cache[a].at || 0));
+    for (const extra of ids.slice(COMPARE_CACHE_LIMIT)) delete cache[extra];
+    localStorage.setItem(COMPARE_CACHE_KEY, JSON.stringify(cache));
+  } catch (err) {}
+}
+
 async function loadCompare(id) {
   state.current = id;
   const url = new URL(location.href);
   url.searchParams.set("snapshot", id);
   history.replaceState(null, "", url);
-  const res = await fetch("api/compare?id=" + encodeURIComponent(id));
-  const data = await res.json();
-  if (data.error) { $("meta").textContent = data.error; return; }
-  render(data);
+  const cached = readCompareCache()[id];
+  if (cached && cached.data && !cached.data.error) render(cached.data);
+  try {
+    const res = await fetch("api/compare?id=" + encodeURIComponent(id));
+    const data = await res.json();
+    if (state.current !== id) return;
+    if (data.error) {
+      if (!(cached && cached.data)) $("meta").textContent = data.error;
+      return;
+    }
+    writeCompareCache(id, data);
+    render(data);
+  } catch (err) {
+    if (state.current !== id) return;
+    if (!(cached && cached.data)) $("meta").textContent = "The plan could not be loaded.";
+  }
 }
 function recordedMask(data) {
   const until = data.recordedUntil ? new Date(data.recordedUntil).getTime() : null;
@@ -99,12 +138,12 @@ function render(data) {
   const mask = recordedMask(data);
   const elapsed = mask.filter(Boolean).length;
   $("meta").innerHTML =
-    `Plan computed <b>${fmtTime(data.planUpdated, { dateStyle: "medium", timeStyle: "short" })}</b>` +
-    ` · saved <b>${fmtTime(data.capturedAt, { timeStyle: "medium" })}</b>` +
-    ` · covers <b>${fmtTime(data.window.start, { weekday: "short", hour: "2-digit", minute: "2-digit" })}</b>` +
-    ` to <b>${fmtTime(data.window.end, { weekday: "short", hour: "2-digit", minute: "2-digit" })}</b>` +
-    ` · status <b>${data.status || "?"}</b>` +
-    (data.recordedUntil ? ` · actuals recorded until <b>${hhmm(data.recordedUntil)}</b>` : " · no actuals recorded yet") +
+    `Plan computed ${fmtTime(data.planUpdated, { dateStyle: "medium", timeStyle: "short" })}` +
+    ` · saved ${fmtTime(data.capturedAt, { timeStyle: "medium" })}` +
+    ` · covers ${fmtTime(data.window.start, { weekday: "short", hour: "2-digit", minute: "2-digit" })}` +
+    ` to ${fmtTime(data.window.end, { weekday: "short", hour: "2-digit", minute: "2-digit" })}` +
+    ` · status ${data.status || "?"}` +
+    (data.recordedUntil ? ` · actuals recorded until ${hhmm(data.recordedUntil)}` : " · no actuals recorded yet") +
     (data.historyError ? ` · actuals unavailable: ${escapeHtml(data.historyError)}` : "") +
     `<br>Snapshot <code>${escapeHtml(data.id)}</code>`;
 
@@ -173,6 +212,11 @@ function render(data) {
       ];
     }),
   ]);
+
+  lineChart($("chart-price"), $("legend-price"), data, [
+    { name: "Grid price (plan)", color: COLORS.gridPlan, values: data.planned.priceCt || [], kind: "line" },
+  ], { unit: "ct/kWh", showActualsEnd: false, format: priceCt });
+
 
 }
 
@@ -249,7 +293,7 @@ function formatTick(t, span) {
   if (span <= 3) return t.toLocaleString("de-DE", { maximumFractionDigits: 1 });
   return String(Math.round(t));
 }
-function axes(svg, f, data, yMin, yMax, unit) {
+function axes(svg, f, data, yMin, yMax, unit, showActualsEnd = true) {
   const span = Math.max(Math.abs(yMin), Math.abs(yMax));
   svg.appendChild(svgEl("text", { x: f.W - 4, y: 14, "text-anchor": "end", fill: COLORS.muted, "font-size": 11 }, unit));
   for (let i = 0; i <= 4; i++) {
@@ -267,7 +311,7 @@ function axes(svg, f, data, yMin, yMax, unit) {
     }
     svg.appendChild(svgEl("text", { x: f.x(i), y: f.H - 10, "text-anchor": "middle", fill: COLORS.muted, "font-size": 11 }, p.hour === 0 ? "0 " + p.wd : String(p.hour)));
   });
-  if (data.recordedUntil) {
+  if (showActualsEnd && data.recordedUntil) {
     const until = new Date(data.recordedUntil).getTime();
     const idx = data.buckets.findIndex((b) => new Date(b.start).getTime() >= until - 1000);
     if (idx > 0) {
@@ -284,6 +328,14 @@ function legend(el, series) {
     return `<span><i class="${cls}" style="${style}"></i>${escapeHtml(s.name)}</span>`;
   }).join("");
 }
+function priceRanges(series, unit) {
+  const vals = series.flatMap((s) => s.values.filter((v) => v != null));
+  const hi = niceMax(Math.max(0.1, ...vals, 0));
+  const loRaw = Math.min(0, ...vals, 0);
+  const lo = loRaw < 0 ? -niceMax(-loRaw) : 0;
+  return { unit, scaled: series, hi, lo };
+}
+
 function ranges(series) {
   const vals = series.flatMap((s) => s.values.filter((v) => v != null));
   const peak = Math.max(0.05, ...vals.map(Math.abs));
@@ -327,13 +379,13 @@ function stepAreaPath(values, f) {
   flush();
   return d;
 }
-function lineChart(el, leg, data, series) {
-  const { unit, scaled, hi, lo } = ranges(series);
+function lineChart(el, leg, data, series, opts = {}) {
+  const { unit, scaled, hi, lo } = opts.unit ? priceRanges(series, opts.unit) : ranges(series);
   const f = chartFrame(el, data, lo, hi);
   el.innerHTML = "";
   const svg = svgEl("svg", { viewBox: `0 0 ${f.W} ${f.H}` });
   el.appendChild(svg);
-  axes(svg, f, data, lo, hi, unit);
+  axes(svg, f, data, lo, hi, unit, opts.showActualsEnd !== false);
   for (const s of scaled) {
     if (s.area) {
       svg.appendChild(svgEl("path", { d: stepAreaPath(s.values, f), fill: s.color, "fill-opacity": s.areaOpacity ?? 0.25, stroke: "none" }));
@@ -343,7 +395,7 @@ function lineChart(el, leg, data, series) {
     svg.appendChild(path);
   }
   legend(leg, series);
-  hover(el, svg, f, data, series);
+  hover(el, svg, f, data, series, opts.format);
 }
 function barChart(el, leg, data, series) {
   const { unit, scaled, hi, lo } = ranges(series);
@@ -399,6 +451,14 @@ function socChart(el, leg, data, dev, color, label) {
       svg.appendChild(svgEl("text", { x: x(new Date(b.start).getTime()), y: H - 8, "text-anchor": "middle", fill: COLORS.muted, "font-size": 11 }, p.hour === 0 ? "0 " + p.wd : String(p.hour)));
     }
   });
+  if (data.recordedUntil) {
+    const until = new Date(data.recordedUntil).getTime();
+    if (until > start && until < end) {
+      const xx = x(until);
+      svg.appendChild(svgEl("line", { x1: xx, x2: xx, y1: m.top, y2: m.top + ih, stroke: COLORS.muted, "stroke-dasharray": "3 3", "stroke-opacity": 0.8 }));
+      svg.appendChild(svgEl("text", { x: xx + 4, y: m.top + 10, fill: COLORS.muted, "font-size": 10 }, "actuals end"));
+    }
+  }
   const stepD = (pts) => {
     let d = "";
     pts.forEach(([t, v], i) => {
@@ -424,7 +484,7 @@ function socChart(el, leg, data, dev, color, label) {
   draw(act, false);
   legend(leg, series);
 }
-function hover(el, svg, f, data, series) {
+function hover(el, svg, f, data, series, format) {
   const tip = $("tip");
   const line = svgEl("line", { stroke: COLORS.muted, "stroke-opacity": 0.45, y1: f.m.top, y2: f.m.top + f.ih, visibility: "hidden" });
   svg.appendChild(line);
@@ -437,7 +497,8 @@ function hover(el, svg, f, data, series) {
     line.setAttribute("x2", f.x(i));
     line.setAttribute("visibility", "visible");
     const b = data.buckets[i];
-    const rows = series.map((s) => `<tr><td>${escapeHtml(s.name)}</td><td class="n">${power(s.values[i])}</td></tr>`).join("");
+    const fmt = format || power;
+    const rows = series.map((s) => `<tr><td>${escapeHtml(s.name)}</td><td class="n">${fmt(s.values[i])}</td></tr>`).join("");
     tip.innerHTML = `<div class="h">${dayLabel(b.start)} ${hhmm(b.start)}–${hhmm(b.end)}</div><table>${rows}</table>`;
     tip.hidden = false;
     tip.style.left = Math.min(window.innerWidth - 240, ev.clientX + 14) + "px";
@@ -449,14 +510,65 @@ $("day").addEventListener("change", () => { fillSnaps($("day").value); loadCompa
 $("snap").addEventListener("change", () => loadCompare($("snap").value));
 $("prev").addEventListener("click", () => step(-1));
 $("next").addEventListener("click", () => step(1));
+$("prev-hour").addEventListener("click", () => stepByTime(-1, 60 * 60 * 1000));
+$("next-hour").addEventListener("click", () => stepByTime(1, 60 * 60 * 1000));
+$("prev-day").addEventListener("click", () => stepByDay(-1));
+$("next-day").addEventListener("click", () => stepByDay(1));
+
+function showSnapshot(s) {
+  if (!s) return;
+  $("day").value = s.day;
+  fillSnaps(s.day, s.id);
+  loadCompare(s.id);
+}
+
 function step(dir) {
   const ids = state.snapshots.map((s) => s.id);
   const i = ids.indexOf(state.current);
   const j = Math.max(0, Math.min(ids.length - 1, i + dir));
-  const s = state.snapshots[j];
-  $("day").value = s.day;
-  fillSnaps(s.day, s.id);
-  loadCompare(s.id);
+  showSnapshot(state.snapshots[j]);
+}
+
+function snapshotTime(s) {
+  return new Date(s.capturedAt || 0).getTime();
+}
+
+function stepByTime(dir, delta) {
+  const current = state.snapshots.find((s) => s.id === state.current);
+  if (!current) return;
+  const target = snapshotTime(current) + dir * delta;
+  const candidates = state.snapshots.filter((s) => dir < 0 ? snapshotTime(s) < snapshotTime(current) : snapshotTime(s) > snapshotTime(current));
+  if (!candidates.length) return;
+  let best = candidates[0];
+  for (const s of candidates) {
+    if (Math.abs(snapshotTime(s) - target) < Math.abs(snapshotTime(best) - target)) best = s;
+  }
+  showSnapshot(best);
+}
+
+function dayKey(iso) {
+  return new Date(iso).toLocaleDateString("en-CA", { timeZone: state.timeZone });
+}
+
+function stepByDay(dir) {
+  const current = state.snapshots.find((s) => s.id === state.current);
+  if (!current) return;
+  const days = [...new Set(state.snapshots.map((s) => s.day))].sort();
+  const i = days.indexOf(current.day);
+  const nextDay = days[i + dir];
+  if (!nextDay) return;
+  const clock = hhmm(current.capturedAt);
+  const sameDay = state.snapshots.filter((s) => s.day === nextDay);
+  let best = sameDay[0];
+  for (const s of sameDay) {
+    if (Math.abs(minutesOf(hhmm(s.capturedAt)) - minutesOf(clock)) < Math.abs(minutesOf(hhmm(best.capturedAt)) - minutesOf(clock))) best = s;
+  }
+  showSnapshot(best);
+}
+
+function minutesOf(hm) {
+  const [h, m] = String(hm).split(":").map(Number);
+  return (h || 0) * 60 + (m || 0);
 }
 window.addEventListener("resize", () => { if (state.current) loadCompare(state.current); });
 

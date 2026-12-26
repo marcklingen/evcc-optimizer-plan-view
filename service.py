@@ -491,6 +491,7 @@ def build_plan(snap):
         "slots": slots,
         "ft": tsr.get("ft") or [],
         "gt": tsr.get("gt") or [],
+        "price": tsr.get("p_N") or tsr.get("pN") or [],
         "demandDetails": det.get("demandDetails") or [],
         "gridImport": res.get("grid_import") or [],
         "gridExport": res.get("grid_export") or [],
@@ -638,6 +639,32 @@ def match_loadpoint(history, battery):
     return None, None
 
 
+
+def bucketize_rate(plan, buckets, values):
+    """Time-weighted average of a per-slot rate, such as price, onto quarter buckets."""
+    weighted = [0.0] * len(buckets)
+    weight = [0.0] * len(buckets)
+    if not buckets:
+        return []
+    origin = buckets[0]["start"]
+    step = QUARTER.total_seconds()
+    for i, slot in enumerate(plan["slots"]):
+        if i >= len(values) or values[i] is None:
+            continue
+        j = int((slot["start"] - origin).total_seconds() // step)
+        if j < 0:
+            j = 0
+        while j < len(buckets) and buckets[j]["end"] <= slot["start"]:
+            j += 1
+        while j < len(buckets) and buckets[j]["start"] < slot["end"]:
+            b = buckets[j]
+            ov = overlap_seconds(slot["start"], slot["end"], b["start"], b["end"])
+            if ov > 0:
+                weighted[j] += float(values[i]) * ov
+                weight[j] += ov
+            j += 1
+    return [None if weight[j] <= 0 else weighted[j] / weight[j] for j in range(len(buckets))]
+
 def bucketize_plan(plan, buckets, values):
     """Distribute per-plan-slot energy (Wh) onto quarter buckets by time overlap."""
     res = [0.0] * len(buckets)
@@ -727,6 +754,7 @@ def compare(sid):
         "home": bucketize_plan(plan, buckets, plan["gt"]),
         "gridImport": bucketize_plan(plan, buckets, plan["gridImport"]),
         "gridExport": bucketize_plan(plan, buckets, plan["gridExport"]),
+        "priceCt": [None if v is None else v * 100000.0 for v in bucketize_rate(plan, buckets, plan.get("price") or [])],
     }
 
     actual = {

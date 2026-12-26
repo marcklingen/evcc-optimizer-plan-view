@@ -15,9 +15,13 @@
     <div class="nav-picker">
       <select id="day" aria-label="Day"></select>
       <div class="snap-nav">
-        <button id="prev" type="button" title="Previous plan" aria-label="Previous plan">‹</button>
+        <button id="prev-day" class="step-btn" type="button" title="Previous day" aria-label="Previous day"><svg viewBox="0 0 24 18" aria-hidden="true"><path d="M11 4 L7 9 L11 14"/><path d="M16 4 L12 9 L16 14"/><path d="M21 4 L17 9 L21 14"/></svg></button>
+        <button id="prev-hour" class="step-btn" type="button" title="Previous hour" aria-label="Previous hour"><svg viewBox="0 0 24 18" aria-hidden="true"><path d="M13 4 L9 9 L13 14"/><path d="M18 4 L14 9 L18 14"/></svg></button>
+        <button id="prev" class="step-btn" type="button" title="Previous 15 minutes" aria-label="Previous 15 minutes"><svg viewBox="0 0 24 18" aria-hidden="true"><path d="M15 4 L11 9 L15 14"/></svg></button>
         <select id="snap" aria-label="Saved plan"></select>
-        <button id="next" type="button" title="Next plan" aria-label="Next plan">›</button>
+        <button id="next" class="step-btn" type="button" title="Next 15 minutes" aria-label="Next 15 minutes"><svg viewBox="0 0 24 18" aria-hidden="true"><path d="M3 4 L7 9 L3 14"/></svg></button>
+        <button id="next-hour" class="step-btn" type="button" title="Next hour" aria-label="Next hour"><svg viewBox="0 0 24 18" aria-hidden="true"><path d="M5 4 L9 9 L5 14"/><path d="M10 4 L14 9 L10 14"/></svg></button>
+        <button id="next-day" class="step-btn" type="button" title="Next day" aria-label="Next day"><svg viewBox="0 0 24 18" aria-hidden="true"><path d="M7 4 L11 9 L7 14"/><path d="M12 4 L16 9 L12 14"/><path d="M17 4 L21 9 L17 14"/></svg></button>
       </div>
       <span class="nav-sep" aria-hidden="true"></span>
       <a class="issue-link" id="docs-link" href="https://github.com/marcklingen/evcc-optimizer-plan-view" target="_blank" rel="noopener noreferrer">Docs</a>
@@ -31,7 +35,6 @@
   </div>
 </header>
 <main>
-  <div id="meta" class="meta plan-meta"></div>
   <section id="summary" class="summary"></section>
 
   <section class="card">
@@ -66,6 +69,14 @@
     <div id="legend-grid" class="legend"></div>
   </section>
 
+  <section class="card">
+    <h2>Energy price</h2>
+    <p class="sub">Grid price the optimizer used for this plan.</p>
+    <div id="chart-price" class="chart"></div>
+    <div id="legend-price" class="legend"></div>
+  </section>
+
+  <div id="meta" class="meta plan-meta"></div>
 </main>
 <div id="tip" class="tip" hidden></div>
 <script src="app.js"></script>
