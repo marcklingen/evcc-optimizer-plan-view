@@ -213,9 +213,14 @@ function render(data) {
     }),
   ]);
 
-  lineChart($("chart-price"), $("legend-price"), data, [
-    { name: "Grid price (plan)", color: COLORS.gridPlan, values: data.planned.priceCt || [], kind: "line" },
-  ], { unit: "ct/kWh", showActualsEnd: false, format: priceCt });
+  const priceSeries = [
+    { name: "Grid Import", color: "var(--evcc-price)", values: data.planned.priceCt || [], kind: "line" },
+  ];
+  const feedIn = data.planned.feedInPriceCt || [];
+  if (feedIn.some((v) => v != null)) {
+    priceSeries.push({ name: "Grid Export", color: "var(--evcc-export)", values: feedIn, kind: "line" });
+  }
+  lineChart($("chart-price"), $("legend-price"), data, priceSeries, { unit: "ct/kWh", showActualsEnd: false, format: priceCt });
 
 
 }

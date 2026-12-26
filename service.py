@@ -492,6 +492,7 @@ def build_plan(snap):
         "ft": tsr.get("ft") or [],
         "gt": tsr.get("gt") or [],
         "price": tsr.get("p_N") or tsr.get("pN") or [],
+        "feedInPrice": tsr.get("p_E") or tsr.get("pE") or [],
         "demandDetails": det.get("demandDetails") or [],
         "gridImport": res.get("grid_import") or [],
         "gridExport": res.get("grid_export") or [],
@@ -755,6 +756,7 @@ def compare(sid):
         "gridImport": bucketize_plan(plan, buckets, plan["gridImport"]),
         "gridExport": bucketize_plan(plan, buckets, plan["gridExport"]),
         "priceCt": [None if v is None else v * 100000.0 for v in bucketize_rate(plan, buckets, plan.get("price") or [])],
+        "feedInPriceCt": [None if v is None else v * 100000.0 for v in bucketize_rate(plan, buckets, plan.get("feedInPrice") or [])],
     }
 
     actual = {
