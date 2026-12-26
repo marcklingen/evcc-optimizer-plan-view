@@ -242,3 +242,40 @@ select { border-radius: 6px; }
 .snap-nav .step-btn { width: 28px; flex-basis: 28px; display: inline-flex; align-items: center; justify-content: center; color: var(--text); }
 .snap-nav .step-btn svg { width: 18px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .snap-nav .step-btn:disabled { opacity: 0.35; }
+
+@media (max-width: 760px) {
+  .nav-inner {
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 10px 8px 12px;
+  }
+  .nav-brand { width: 100%; display: flex; justify-content: center; }
+  .nav-brand .brand { justify-content: center; text-align: center; }
+  .nav-picker {
+    width: auto;
+    max-width: 100%;
+    margin-left: 0;
+    justify-content: center;
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+  .nav-sep,
+  .issue-link,
+  .theme-toggle { display: none; }
+  .nav-picker select {
+    height: 32px;
+    line-height: 32px;
+    padding: 0 20px 0 8px;
+    background-position: right 6px center;
+    font-size: 13px;
+  }
+  .snap-nav { gap: 1px; }
+  .snap-nav .step-btn {
+    width: 24px;
+    flex-basis: 24px;
+    height: 32px;
+  }
+  .snap-nav .step-btn svg { width: 16px; height: 13px; }
+}

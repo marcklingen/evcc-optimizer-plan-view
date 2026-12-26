@@ -50,7 +50,10 @@ function toKW(wh, b) {
 function dayOptionLabel(day) {
   const [y, m, d] = String(day).split("-").map(Number);
   if (!y || !m || !d) return day;
-  return new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  const date = new Date(Date.UTC(y, m - 1, d, 12));
+  const opts = { day: "numeric", month: "short", timeZone: "UTC" };
+  if (!window.matchMedia("(max-width: 359px)").matches) opts.year = "numeric";
+  return date.toLocaleDateString("en-GB", opts);
 }
 
 async function loadSnapshots() {
@@ -576,6 +579,12 @@ function minutesOf(hm) {
   return (h || 0) * 60 + (m || 0);
 }
 window.addEventListener("resize", () => { if (state.current) loadCompare(state.current); });
+window.matchMedia("(max-width: 359px)").addEventListener("change", () => {
+  const day = $("day").value;
+  const days = [...new Set(state.snapshots.map((s) => s.day))];
+  $("day").innerHTML = days.map((d) => `<option value="${d}">${dayOptionLabel(d)}</option>`).join("");
+  if (day) $("day").value = day;
+});
 
 async function loadVersion() {
   try {
