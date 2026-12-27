@@ -91,7 +91,7 @@ The HTTP API is described in [openapi.yaml](https://github.com/marcklingen/evcc-
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Tests are run with `python3 -m unittest discover -s tests -v`.
+See [CONTRIBUTING.md](CONTRIBUTING.md). Build the service with `cargo build`, then run tests with `python3 -m unittest discover -s tests -v`.
 
 ## License
 
