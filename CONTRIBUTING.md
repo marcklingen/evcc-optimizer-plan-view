@@ -8,9 +8,10 @@ This is a side project, so the fastest way to get a change is to fork the reposi
 
 ## Tests
 
-The service stays on the Python standard library. From the repository root:
+The service is a Rust binary. The tests stay in Python and talk to that binary over HTTP. From the repository root:
 
 ```bash
+cargo build
 python3 -m unittest discover -s tests -v
 ```
 

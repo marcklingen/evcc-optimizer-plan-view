@@ -1,11 +1,18 @@
-FROM python:3.13-alpine
+FROM rust:1.100-bookworm AS build
+
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY src ./src
+RUN cargo build --release --locked
+
+FROM debian:bookworm-slim
 
 LABEL org.opencontainers.image.title="evcc-optimizer-plan-view" \
       org.opencontainers.image.description="Archive evcc optimizer plans and compare them with what actually happened" \
       org.opencontainers.image.licenses="MIT"
 
 WORKDIR /srv
-COPY service.py /srv/service.py
+COPY --from=build /src/target/release/evcc-optimizer-plan-view /srv/evcc-optimizer-plan-view
 COPY VERSION /srv/VERSION
 COPY README.md /srv/README.md
 COPY static /srv/static
@@ -13,10 +20,9 @@ COPY static /srv/static
 COPY config.yaml /config/config.yaml
 
 ENV CONFIG_FILE=/config/config.yaml \
-    TZ=Europe/Berlin \
-    PYTHONUNBUFFERED=1
+    TZ=Europe/Berlin
 
 VOLUME ["/data/optimizer-archive"]
 EXPOSE 7085
 
-CMD ["python", "-u", "/srv/service.py"]
+CMD ["/srv/evcc-optimizer-plan-view"]

@@ -1,16 +1,18 @@
 """Fast syntax and version checks."""
 import os
-import py_compile
 import shutil
 import subprocess
 import unittest
 
-from support import ROOT
+from support import ROOT, service_bin
 
 
 class FastChecks(unittest.TestCase):
-    def test_service_compiles(self):
-        py_compile.compile(str(ROOT / "service.py"), doraise=True)
+    def test_service_builds(self):
+        cargo = shutil.which("cargo")
+        self.assertIsNotNone(cargo, "cargo is required to build the Rust service")
+        subprocess.run([cargo, "build"], cwd=str(ROOT), check=True)
+        self.assertTrue(os.access(service_bin(), os.X_OK))
 
     def test_app_js_syntax(self):
         node = shutil.which("node")

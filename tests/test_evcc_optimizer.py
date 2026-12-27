@@ -5,7 +5,6 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 import urllib.parse
@@ -13,7 +12,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-from support import ROOT, free_port, http_json, load_pins, temp_archive, wait_until
+from support import http_json, load_pins, start_service, stop_service, temp_archive, wait_until
 
 
 def docker_bin():
@@ -140,28 +139,9 @@ class SeededEvccOptimizerIntegration(unittest.TestCase):
         self.assertTrue(plan and plan.get("req") and plan.get("res"), "seeded evcc did not publish an optimizer plan")
         self.assertEqual(plan.get("hosted"), False)
 
-        port = free_port()
         with temp_archive() as archive:
-            env = os.environ.copy()
-            env.update({
-                "CONFIG_FILE": "/nonexistent-optimizer-plan-view.yaml",
-                "ARCHIVE_DIR": archive,
-                "EVCC_URL": self.evcc_url,
-                "PORT": str(port),
-                "BIND": "127.0.0.1",
-                "TZ": "Europe/Berlin",
-                "PYTHONUNBUFFERED": "1",
-            })
-            proc = subprocess.Popen(
-                [sys.executable, "-u", str(ROOT / "service.py")],
-                cwd=str(ROOT),
-                env=env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-            )
+            proc, base = start_service(archive, self.evcc_url)
             try:
-                base = f"http://127.0.0.1:{port}"
                 snapshots = wait_until(
                     lambda: http_json(base + "/api/snapshots").get("snapshots"),
                     timeout=20,
@@ -207,14 +187,7 @@ class SeededEvccOptimizerIntegration(unittest.TestCase):
                 self.assertTrue(home.get("data"), "home history series is empty")
                 self.assertTrue(any(slot.get("energy") is not None for slot in home["data"]))
             finally:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait(timeout=5)
-                if proc.stdout:
-                    proc.stdout.close()
+                stop_service(proc)
 
 
 if __name__ == "__main__":
