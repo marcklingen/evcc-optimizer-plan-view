@@ -312,3 +312,49 @@ select { border-radius: 6px; }
   .overview .unit { display: none; }
   .overview .overview-unit { visibility: visible; }
 }
+
+.debugger-link {
+  color: var(--text);
+  font-size: 13px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.debugger-link:hover { text-decoration: underline; }
+.nav-picker .debugger-link + .issue-link { margin-left: 10px; }
+.debug-source {
+  margin: 12px 4px 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.chart-combo { height: 360px; }
+@media (max-width: 760px) {
+  .debugger-link { display: inline; }
+  .chart-combo { height: 280px; }
+}
+
+/* Phone landscape: the container caps leave side margins once the viewport is at least 576px wide. */
+@media (orientation: landscape) and (max-height: 500px) {
+  main, .nav-inner {
+    max-width: 100%;
+    padding-left: 0;
+    padding-right: 0;
+  }
+}
+
+.chart-shell { position: relative; width: 100%; }
+.chart.chart-scroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+.chart.chart-scroll svg {
+  max-width: none;
+}
+.chart-axis-fixed {
+  position: absolute;
+  top: 0;
+  right: 0;
+  pointer-events: none;
+  display: block;
+}
+.chart svg { touch-action: pan-x pan-y; }

@@ -188,6 +188,9 @@ function render(data) {
     socChart($("chart-battery-soc"), $("legend-battery-soc"), data, battery, COLORS.battery, "Battery");
   } else {
     $("chart-battery").innerHTML = `<div class="empty">This plan has no home battery.</div>`;
+    clearChartChrome($("chart-battery"));
+    $("chart-battery-soc").innerHTML = "";
+    clearChartChrome($("chart-battery-soc"));
   }
 
   if (car) {
@@ -198,7 +201,9 @@ function render(data) {
     socChart($("chart-car-soc"), $("legend-car-soc"), data, car, COLORS.carActual, "Car");
   } else {
     $("chart-car").innerHTML = `<div class="empty">This plan has no vehicle.</div>`;
+    clearChartChrome($("chart-car"));
     $("chart-car-soc").innerHTML = "";
+    clearChartChrome($("chart-car-soc"));
   }
 
   const gridPlan = data.planned.gridImport.map((v, i) => (v || 0) - (data.planned.gridExport[i] || 0));
@@ -275,13 +280,73 @@ function berlinParts(iso) {
     wd: parts.find((p) => p.type === "weekday").value,
   };
 }
+
+const MIN_SLOT_PX = 12;
+
+function ensureChartShell(el) {
+  if (el.parentElement && el.parentElement.classList.contains("chart-shell")) return el.parentElement;
+  const shell = document.createElement("div");
+  shell.className = "chart-shell";
+  el.parentNode.insertBefore(shell, el);
+  shell.appendChild(el);
+  return shell;
+}
+
+function clearChartChrome(el) {
+  const shell = el.parentElement && el.parentElement.classList.contains("chart-shell") ? el.parentElement : null;
+  if (shell) {
+    const old = shell.querySelector(":scope > .chart-axis-fixed");
+    if (old) old.remove();
+  }
+  el.classList.remove("chart-scroll");
+}
+
+function chartDrawWidth(el, n, marginLeft, marginRight) {
+  const available = el.clientWidth || 1000;
+  const needed = marginLeft + marginRight + Math.max(n, 1) * MIN_SLOT_PX;
+  const smallScreen = window.matchMedia("(max-width: 1100px), (orientation: landscape) and (max-height: 500px)").matches;
+  if (!smallScreen) return available;
+  return Math.max(available, Math.ceil(needed));
+}
+
+function presentChart(el, svg, W, H) {
+  const shell = ensureChartShell(el);
+  const old = shell.querySelector(":scope > .chart-axis-fixed");
+  if (old) old.remove();
+  const available = el.clientWidth;
+  const scroll = W > available + 1;
+  el.classList.toggle("chart-scroll", scroll);
+  if (!scroll) {
+    svg.style.width = "";
+    svg.style.height = "";
+    svg.style.maxWidth = "";
+    return;
+  }
+  svg.style.width = W + "px";
+  svg.style.height = H + "px";
+  svg.style.maxWidth = "none";
+  const labels = [...svg.querySelectorAll("text.y-tick")];
+  const axisW = 48;
+  const axis = svgEl("svg", { class: "chart-axis-fixed", viewBox: "0 0 " + axisW + " " + H, "aria-hidden": "true" });
+  axis.style.width = axisW + "px";
+  axis.style.height = H + "px";
+  axis.appendChild(svgEl("rect", { x: 0, y: 0, width: axisW, height: H, fill: "var(--box)" }));
+  for (const label of labels) {
+    const copy = label.cloneNode(true);
+    copy.setAttribute("x", String(axisW - 4));
+    copy.removeAttribute("visibility");
+    axis.appendChild(copy);
+    label.setAttribute("visibility", "hidden");
+  }
+  shell.appendChild(axis);
+}
 function chartFrame(el, data, yMin, yMax) {
-  const W = el.clientWidth || 1000;
   const H = el.clientHeight || 280;
   const m = { top: 26, right: 42, bottom: 32, left: 8 };
+  const n = data.buckets.length;
+  const W = chartDrawWidth(el, n, m.left, m.right);
   const iw = W - m.left - m.right;
   const ih = H - m.top - m.bottom;
-  const n = data.buckets.length;
   return {
     W, H, m, iw, ih, n,
     x: (i) => m.left + (i + 0.5) * iw / n,
@@ -305,12 +370,12 @@ function formatTick(t, span) {
 }
 function axes(svg, f, data, yMin, yMax, unit, showActualsEnd = true) {
   const span = Math.max(Math.abs(yMin), Math.abs(yMax));
-  svg.appendChild(svgEl("text", { x: f.W - 4, y: 14, "text-anchor": "end", fill: COLORS.muted, "font-size": 11 }, unit));
+  svg.appendChild(svgEl("text", { class: "y-tick", x: f.W - 4, y: 14, "text-anchor": "end", fill: COLORS.muted, "font-size": 11 }, unit));
   for (let i = 0; i <= 4; i++) {
     const t = yMin + (yMax - yMin) * i / 4;
     const yy = f.y(t);
     svg.appendChild(svgEl("line", { x1: f.m.left, x2: f.m.left + f.iw, y1: yy, y2: yy, stroke: "var(--line)" }));
-    svg.appendChild(svgEl("text", { x: f.W - 4, y: yy + 4, "text-anchor": "end", fill: COLORS.muted, "font-size": 11 }, formatTick(t, span)));
+    svg.appendChild(svgEl("text", { class: "y-tick", x: f.W - 4, y: yy + 4, "text-anchor": "end", fill: COLORS.muted, "font-size": 11 }, formatTick(t, span)));
   }
   data.buckets.forEach((b, i) => {
     const p = berlinParts(b.start);
@@ -406,6 +471,7 @@ function lineChart(el, leg, data, series, opts = {}) {
   }
   legend(leg, series);
   hover(el, svg, f, data, series, opts.format);
+  presentChart(el, svg, f.W, f.H);
 }
 function barChart(el, leg, data, series) {
   const { unit, scaled, hi, lo } = ranges(series);
@@ -430,6 +496,7 @@ function barChart(el, leg, data, series) {
   });
   legend(leg, series.map((s) => ({ ...s, kind: "bar" })));
   hover(el, svg, f, data, series);
+  presentChart(el, svg, f.W, f.H);
 }
 function socChart(el, leg, data, dev, color, label) {
   const start = new Date(data.window.start).getTime();
@@ -440,9 +507,9 @@ function socChart(el, leg, data, dev, color, label) {
     { name: label + " SoC plan", color, dash: true, kind: "line" },
     { name: label + " SoC actual", color, kind: "line" },
   ];
-  const W = el.clientWidth || 1000;
   const H = el.clientHeight || 190;
   const m = { top: 22, right: 42, bottom: 30, left: 8 };
+  const W = chartDrawWidth(el, data.buckets.length, m.left, m.right);
   const iw = W - m.left - m.right;
   const ih = H - m.top - m.bottom;
   const x = (t) => m.left + (Math.min(end, Math.max(start, t)) - start) / (end - start) * iw;
@@ -450,10 +517,10 @@ function socChart(el, leg, data, dev, color, label) {
   el.innerHTML = "";
   const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}` });
   el.appendChild(svg);
-  svg.appendChild(svgEl("text", { x: W - 4, y: 14, "text-anchor": "end", fill: COLORS.muted, "font-size": 11 }, "%"));
+  svg.appendChild(svgEl("text", { class: "y-tick", x: W - 4, y: 14, "text-anchor": "end", fill: COLORS.muted, "font-size": 11 }, "%"));
   for (const t of [0, 25, 50, 75, 100]) {
     svg.appendChild(svgEl("line", { x1: m.left, x2: m.left + iw, y1: y(t), y2: y(t), stroke: "#93949e", "stroke-opacity": 0.18 }));
-    svg.appendChild(svgEl("text", { x: W - 4, y: y(t) + 4, "text-anchor": "end", fill: COLORS.muted, "font-size": 11 }, String(t)));
+    svg.appendChild(svgEl("text", { class: "y-tick", x: W - 4, y: y(t) + 4, "text-anchor": "end", fill: COLORS.muted, "font-size": 11 }, String(t)));
   }
   data.buckets.forEach((b) => {
     const p = berlinParts(b.start);
@@ -518,6 +585,7 @@ function socChart(el, leg, data, dev, color, label) {
     if (v == null || Number.isNaN(v)) return "–";
     return v.toLocaleString("de-DE", { maximumFractionDigits: 1 }) + "\u00a0%";
   });
+  presentChart(el, svg, W, H);
 }
 function hideHoverCards() {
   const tip = $("tip");

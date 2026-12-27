@@ -1,0 +1,491 @@
+openapi: 3.0.3
+info:
+  title: evcc optimizer plan archive + comparison view
+  description: HTTP API served by evcc-optimizer-plan-view. The comparison page uses /api/snapshots and /api/compare. Minute snapshots are listed separately and are not included in /api/snapshots.
+  version: 0.2.0
+servers:
+  - url: http://localhost:7085
+paths:
+  /api/status:
+    get:
+      summary: Service status
+      operationId: getStatus
+      responses:
+        "200":
+          description: Current archive status and configuration.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+  /api/snapshots:
+    get:
+      summary: List saved 15-minute snapshots
+      description: Lists snapshots in the core archive. Minute snapshots under the minute subfolder are not included.
+      operationId: listSnapshots
+      responses:
+        "200":
+          description: Snapshot list.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SnapshotList"
+  /api/compare:
+    get:
+      summary: Compare a saved plan with recorded values
+      operationId: compareSnapshot
+      parameters:
+        - name: id
+          in: query
+          required: true
+          description: Snapshot id in the form YYYY-MM-DD/HHMMSS.json.gz.
+          schema:
+            type: string
+            example: 2026-12-27/110000.json.gz
+      responses:
+        "200":
+          description: Comparison result. If the snapshot has no optimizer plan slots, the body is CompareNoPlan instead.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/CompareResult"
+                  - $ref: "#/components/schemas/CompareNoPlan"
+        "404":
+          description: The snapshot file does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: snapshot not found
+        "500":
+          description: "The id is invalid, or comparison failed. An invalid id returns error ValueError: invalid snapshot id."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/minute/snapshots:
+    get:
+      summary: List minute snapshots
+      description: Same shape as /api/snapshots. The list is empty when the minute archive is disabled.
+      operationId: listMinuteSnapshots
+      responses:
+        "200":
+          description: Minute snapshot list.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MinuteSnapshotList"
+  /api/minute/rolled:
+    get:
+      summary: Compare a rolled minute-plan forecast with recorded values
+      description: For each 15-minute interval, the planned slice is taken from the last minute plan saved strictly before that interval started. Those slices are joined into one forecast and compared with evcc history in the same intervals. Intervals with no earlier minute plan have empty planned values.
+      operationId: rolledMinuteCompare
+      parameters:
+        - name: day
+          in: query
+          required: false
+          description: Local day YYYY-MM-DD. Defaults to the latest day that has a minute plan.
+          schema:
+            type: string
+            example: 2026-12-27
+      responses:
+        "200":
+          description: Rolled comparison. buckets include sourceId and sourceCapturedAt for the minute plan used for that interval.
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: The day is invalid.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: invalid day
+        "500":
+          description: Comparison failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/minute/compare:
+    get:
+      summary: Compare a minute snapshot with recorded values
+      description: Same comparison result as /api/compare, but the plan is read from the minute archive. Used by the debugger page.
+      operationId: compareMinuteSnapshot
+      parameters:
+        - name: id
+          in: query
+          required: true
+          description: Either minute/YYYY-MM-DD/HHMMSS.json.gz or YYYY-MM-DD/HHMMSS.json.gz.
+          schema:
+            type: string
+            example: minute/2026-12-27/110200.json.gz
+      responses:
+        "200":
+          description: Comparison result. If the snapshot has no optimizer plan slots, the body is CompareNoPlan instead.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/CompareResult"
+                  - $ref: "#/components/schemas/CompareNoPlan"
+        "400":
+          description: The id is invalid or points outside the minute folder.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: invalid snapshot id
+        "404":
+          description: No minute snapshot exists for that id.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: snapshot not found
+        "500":
+          description: Comparison failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/minute/snapshot:
+    get:
+      summary: Read one minute snapshot
+      operationId: getMinuteSnapshot
+      parameters:
+        - name: id
+          in: query
+          required: true
+          description: Either minute/YYYY-MM-DD/HHMMSS.json.gz or YYYY-MM-DD/HHMMSS.json.gz.
+          schema:
+            type: string
+            example: minute/2026-12-27/110200.json.gz
+      responses:
+        "200":
+          description: Stored snapshot JSON.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StoredSnapshot"
+        "400":
+          description: The id is invalid or points outside the minute folder.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: invalid snapshot id
+        "404":
+          description: No minute snapshot exists for that id.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: snapshot not found
+        "500":
+          description: The snapshot could not be read.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /README.md:
+    get:
+      summary: README text
+      description: Also served at /docs and /docs/.
+      operationId: getReadme
+      responses:
+        "200":
+          description: README.md as plain text.
+          content:
+            text/plain:
+              schema:
+                type: string
+        "404":
+          description: README.md is not present. Plain-text error from the HTTP server.
+components:
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+    Status:
+      type: object
+      properties:
+        lastRun:
+          type: string
+          nullable: true
+        lastFile:
+          type: string
+          nullable: true
+        lastErrors:
+          nullable: true
+        runs:
+          type: integer
+        nextRun:
+          type: string
+          nullable: true
+        prunedDays:
+          type: integer
+        archiveDir:
+          type: string
+        evccUrl:
+          type: string
+        intervalMinutes:
+          type: number
+        retentionDays:
+          type: integer
+        version:
+          type: string
+        githubRepo:
+          type: string
+        timezone:
+          type: string
+        minuteArchive:
+          $ref: "#/components/schemas/MinuteArchiveStatus"
+    MinuteArchiveStatus:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+        lastRun:
+          type: string
+          nullable: true
+        lastFile:
+          type: string
+          nullable: true
+        lastErrors:
+          nullable: true
+        runs:
+          type: integer
+        nextRun:
+          type: string
+          nullable: true
+        pruned:
+          type: integer
+        dir:
+          type: string
+        intervalMinutes:
+          type: number
+        retentionHours:
+          type: number
+    SnapshotList:
+      type: object
+      properties:
+        archiveDir:
+          type: string
+        snapshots:
+          type: array
+          items:
+            $ref: "#/components/schemas/SnapshotSummary"
+    MinuteSnapshotList:
+      type: object
+      properties:
+        archiveDir:
+          type: string
+          description: The minute subfolder, for example /data/optimizer-archive/minute.
+        snapshots:
+          type: array
+          items:
+            $ref: "#/components/schemas/SnapshotSummary"
+    SnapshotSummary:
+      type: object
+      properties:
+        id:
+          type: string
+        day:
+          type: string
+        file:
+          type: string
+        capturedAt:
+          type: string
+          nullable: true
+        planUpdated:
+          type: string
+          nullable: true
+        status:
+          type: string
+          nullable: true
+        errors:
+          nullable: true
+        hasPlan:
+          type: boolean
+    StoredSnapshot:
+      type: object
+      properties:
+        capturedAt:
+          type: string
+        source:
+          type: string
+        optimizerPlan:
+          type: object
+          nullable: true
+          additionalProperties: true
+        errors:
+          type: array
+          items:
+            type: string
+    CompareNoPlan:
+      type: object
+      properties:
+        id:
+          type: string
+        error:
+          type: string
+          example: snapshot has no optimizer plan slots
+        snapshot:
+          type: object
+          properties:
+            capturedAt:
+              type: string
+              nullable: true
+            errors:
+              nullable: true
+    CompareResult:
+      type: object
+      properties:
+        id:
+          type: string
+        demands:
+          type: array
+          items:
+            $ref: "#/components/schemas/Demand"
+        capturedAt:
+          type: string
+          nullable: true
+        planUpdated:
+          type: string
+          nullable: true
+        status:
+          type: string
+          nullable: true
+        strategy:
+          nullable: true
+        window:
+          type: object
+          properties:
+            start:
+              type: string
+            end:
+              type: string
+        recordedUntil:
+          type: string
+          nullable: true
+        historySource:
+          type: string
+        historyError:
+          type: string
+          nullable: true
+        buckets:
+          type: array
+          items:
+            $ref: "#/components/schemas/Bucket"
+        planned:
+          type: object
+          properties:
+            solar:
+              $ref: "#/components/schemas/NumberSeries"
+            home:
+              $ref: "#/components/schemas/NumberSeries"
+            gridImport:
+              $ref: "#/components/schemas/NumberSeries"
+            gridExport:
+              $ref: "#/components/schemas/NumberSeries"
+            priceCt:
+              $ref: "#/components/schemas/NumberSeries"
+            feedInPriceCt:
+              $ref: "#/components/schemas/NumberSeries"
+        actual:
+          type: object
+          properties:
+            solar:
+              $ref: "#/components/schemas/NumberSeries"
+            home:
+              $ref: "#/components/schemas/NumberSeries"
+            gridImport:
+              $ref: "#/components/schemas/NumberSeries"
+            gridExport:
+              $ref: "#/components/schemas/NumberSeries"
+        devices:
+          type: array
+          items:
+            $ref: "#/components/schemas/Device"
+        notes:
+          type: array
+          items:
+            type: string
+        snapshotKeys:
+          type: array
+          items:
+            type: string
+    Bucket:
+      type: object
+      properties:
+        start:
+          type: string
+        end:
+          type: string
+        planSeconds:
+          type: number
+        bucketSeconds:
+          type: number
+        partial:
+          type: boolean
+    NumberSeries:
+      type: array
+      items:
+        type: number
+        nullable: true
+    Device:
+      type: object
+      additionalProperties: true
+      properties:
+        index:
+          type: integer
+        type:
+          type: string
+        title:
+          type: string
+        capacityKWh:
+          type: number
+          nullable: true
+        planGoals:
+          type: array
+        plannedNetWh:
+          $ref: "#/components/schemas/NumberSeries"
+        plannedChargeWh:
+          $ref: "#/components/schemas/NumberSeries"
+        plannedDischargeWh:
+          $ref: "#/components/schemas/NumberSeries"
+        plannedSoc:
+          type: array
+        actualNetWh:
+          $ref: "#/components/schemas/NumberSeries"
+        actualChargeWh:
+          $ref: "#/components/schemas/NumberSeries"
+        actualDischargeWh:
+          $ref: "#/components/schemas/NumberSeries"
+        actualSoc:
+          type: array
+        actualSource:
+          type: string
+          nullable: true
+    Demand:
+      type: object
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        plannedWh:
+          $ref: "#/components/schemas/NumberSeries"
+        actualWh:
+          $ref: "#/components/schemas/NumberSeries"

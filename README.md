@@ -77,6 +77,18 @@ Environment variables override the file: `EVCC_URL`, `ARCHIVE_DIR`, `ARCHIVE_INT
 - If a plan starts inside a quarter hour, the recorded energy of that first quarter hour is scaled to the covered part, assuming even power.
 - Recorded history is whatever evcc keeps. History older than evcc's own retention cannot be compared.
 
+## Minute archive and debugger
+
+The service also saves the optimizer plan every minute in a separate `minute/` folder and keeps a rolling 24 hours. The debugger page, linked from the main menu, stitches these minute plans into one forecast and shows it side by side with what evcc recorded.
+
+![Debugger showing the minute-plan forecast side by side with the recorded solar, home, battery, car and grid values, demo data](docs/debugger-screenshot.png)
+
+The minute archive is on by default and has a very small data impact: about 3 KB per snapshot, roughly 5 MB for 24 hours. To disable it, set `minute_archive_enabled: false` in `config.yaml`.
+
+## API
+
+The HTTP API is described in [openapi.yaml](https://github.com/marcklingen/evcc-optimizer-plan-view/blob/main/openapi.yaml).
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Tests are run with `python3 -m unittest discover -s tests -v`.

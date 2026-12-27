@@ -27,3 +27,12 @@ listen_port: 7085
 # Time zone for day folders and file names.
 timezone: Europe/Berlin
 
+
+# Separate minute archive, stored under <archive_dir>/minute/YYYY-MM-DD/HHMMSS.json.gz.
+# On by default. Set minute_archive_enabled: false to opt out.
+# Every minute_archive_interval_minutes (default 1) a snapshot is saved, even if the plan did not change.
+# Minute snapshots older than minute_archive_retention_hours (default 24) are deleted.
+# The 15-minute archive and the comparison page do not use this subfolder.
+# minute_archive_enabled: true
+# minute_archive_interval_minutes: 1
+# minute_archive_retention_hours: 24

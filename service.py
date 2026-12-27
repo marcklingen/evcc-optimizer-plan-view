@@ -48,6 +48,10 @@ DEFAULTS = {
     "timezone": "Europe/Berlin",
     "archive_on_start": False,
     "align_to_clock": True,
+    # Separate minute archive. On by default; set minute_archive_enabled: false to opt out.
+    "minute_archive_enabled": True,
+    "minute_archive_interval_minutes": 1,
+    "minute_archive_retention_hours": 24,
 }
 
 
@@ -109,7 +113,28 @@ def load_config():
         raise ValueError("archive_interval_minutes must be > 0")
     if cfg["retention_days"] <= 0:
         raise ValueError("retention_days must be > 0")
+    cfg["minute_archive_enabled"] = as_bool(cfg["minute_archive_enabled"], "minute_archive_enabled")
+    cfg["minute_archive_interval_minutes"] = float(cfg["minute_archive_interval_minutes"])
+    cfg["minute_archive_retention_hours"] = float(cfg["minute_archive_retention_hours"])
+    if cfg["minute_archive_interval_minutes"] <= 0:
+        raise ValueError("minute_archive_interval_minutes must be > 0")
+    if cfg["minute_archive_retention_hours"] <= 0:
+        raise ValueError("minute_archive_retention_hours must be > 0")
     return cfg
+
+
+def as_bool(value, name):
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered in ("true", "yes", "on", "1"):
+            return True
+        if lowered in ("false", "no", "off", "0"):
+            return False
+    raise ValueError(f"{name} must be true or false")
 
 
 GITHUB_REPO = "https://github.com/marcklingen/evcc-optimizer-plan-view"
@@ -136,6 +161,18 @@ def read_version():
 VERSION = read_version()
 
 STATUS = {"lastRun": None, "lastFile": None, "lastErrors": None, "runs": 0, "nextRun": None, "prunedDays": 0}
+MINUTE_STATUS = {
+    "enabled": None,
+    "lastRun": None,
+    "lastFile": None,
+    "lastErrors": None,
+    "runs": 0,
+    "nextRun": None,
+    "pruned": 0,
+    "dir": None,
+    "intervalMinutes": None,
+    "retentionHours": None,
+}
 STATUS_LOCK = threading.Lock()
 
 
@@ -294,6 +331,224 @@ def scheduler():
         # avoid double runs if the clock barely moved
         time.sleep(1)
 
+
+
+MINUTE_SUBDIR = "minute"
+
+
+def minute_archive_dir():
+    return os.path.join(ARCHIVE_DIR, MINUTE_SUBDIR)
+
+
+def fetch_optimizer_plan(now):
+    """Read the current optimizer plan. Same source and snapshot shape as the 15-minute archive."""
+    snap = {"capturedAt": now.isoformat(timespec="seconds"), "source": EVCC_URL + "/api/state"}
+    errors = []
+    try:
+        with urllib.request.urlopen(EVCC_URL + "/api/state", timeout=20) as resp:
+            data = json.load(resp)
+        r = data.get("result", data) if isinstance(data, dict) else {}
+        snap["optimizerPlan"] = r.get("evopt")
+        if not r.get("evopt"):
+            errors.append("evopt (optimizer plan) missing from /api/state")
+    except Exception as exc:  # still write a snapshot so gaps are visible
+        errors.append(f"{type(exc).__name__}: {exc}")
+    if errors:
+        snap["errors"] = errors
+    return snap, errors
+
+
+def minute_snapshot_time(path, day_name, file_name):
+    """Capture time of a minute snapshot, from capturedAt or from the path."""
+    try:
+        with gzip.open(path, "rt", encoding="utf-8") as fh:
+            snap = json.load(fh)
+        captured = parse_time(snap.get("capturedAt"))
+        if captured is not None:
+            if captured.tzinfo is None:
+                captured = captured.replace(tzinfo=TZ)
+            return captured.astimezone(TZ)
+    except Exception:
+        pass
+    try:
+        day = dt.date.fromisoformat(day_name)
+        hh, mm, ss = int(file_name[0:2]), int(file_name[2:4]), int(file_name[4:6])
+        return dt.datetime(day.year, day.month, day.day, hh, mm, ss, tzinfo=TZ)
+    except Exception:
+        return None
+
+
+def prune_minute(now):
+    """Delete minute snapshots older than the rolling retention window. Does not touch the core archive."""
+    root = minute_archive_dir()
+    if not os.path.isdir(root):
+        return 0
+    cutoff = now - dt.timedelta(hours=CFG["minute_archive_retention_hours"])
+    removed = 0
+    for day_name in os.listdir(root):
+        day_path = os.path.join(root, day_name)
+        if not os.path.isdir(day_path):
+            continue
+        try:
+            dt.date.fromisoformat(day_name)
+        except ValueError:
+            continue
+        for name in os.listdir(day_path):
+            if not re.fullmatch(r"\d{6}\.json\.gz", name):
+                continue
+            path = os.path.join(day_path, name)
+            captured = minute_snapshot_time(path, day_name, name)
+            if captured is None or captured >= cutoff:
+                continue
+            os.remove(path)
+            removed += 1
+        try:
+            if not os.listdir(day_path):
+                os.rmdir(day_path)
+        except OSError:
+            pass
+    return removed
+
+
+def minute_archive_once():
+    """Write one minute snapshot, even when the plan is unchanged."""
+    if not CFG["minute_archive_enabled"]:
+        return None
+    now = dt.datetime.now(TZ)
+    root = minute_archive_dir()
+    os.makedirs(root, exist_ok=True)
+    lock = open(os.path.join(root, ".lock"), "a")
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            log("minute archive: another writer holds the lock, skipping this run")
+            return None
+        snap, errors = fetch_optimizer_plan(now)
+        day_dir = os.path.join(root, now.strftime("%Y-%m-%d"))
+        os.makedirs(day_dir, exist_ok=True)
+        path = os.path.join(day_dir, now.strftime("%H%M%S") + ".json.gz")
+        tmp = path + ".tmp"
+        with gzip.open(tmp, "wt", encoding="utf-8") as fh:
+            json.dump(snap, fh, ensure_ascii=False, separators=(",", ":"))
+        os.replace(tmp, path)
+        pruned = prune_minute(now)
+        rel = os.path.relpath(path, ARCHIVE_DIR)
+        log(f"minute archive: wrote {rel} ({os.path.getsize(path)} bytes)" + (f" errors={errors}" if errors else "") + (f" pruned={pruned}" if pruned else ""))
+        with STATUS_LOCK:
+            MINUTE_STATUS["lastRun"] = snap["capturedAt"]
+            MINUTE_STATUS["lastFile"] = rel
+            MINUTE_STATUS["lastErrors"] = errors or None
+            MINUTE_STATUS["runs"] += 1
+            MINUTE_STATUS["pruned"] += pruned
+        return path
+    finally:
+        lock.close()
+
+
+def minute_next_slot(now):
+    """Next minute-archive run. Aligned to the clock when the interval divides a day."""
+    secs = CFG["minute_archive_interval_minutes"] * 60
+    if CFG["align_to_clock"] and secs >= 60 and abs(86400 % secs) < 1e-6:
+        local = now.astimezone(TZ)
+        midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
+        elapsed = (local - midnight).total_seconds()
+        k = int(elapsed // secs) + 1
+        return midnight + dt.timedelta(seconds=k * secs)
+    return now + dt.timedelta(seconds=secs)
+
+
+def minute_scheduler():
+    if not CFG["minute_archive_enabled"]:
+        log("minute archive: disabled")
+        return
+    try:
+        minute_archive_once()
+    except Exception as exc:
+        log(f"minute archive: startup save failed: {type(exc).__name__}: {exc}")
+    while True:
+        nxt = minute_next_slot(dt.datetime.now(TZ))
+        with STATUS_LOCK:
+            MINUTE_STATUS["nextRun"] = nxt.isoformat(timespec="seconds")
+        while True:
+            wait = (nxt - dt.datetime.now(TZ)).total_seconds()
+            if wait <= 0:
+                break
+            time.sleep(min(wait, 30))
+        try:
+            minute_archive_once()
+        except Exception as exc:
+            log(f"minute archive: failed: {type(exc).__name__}: {exc}")
+        time.sleep(1)
+
+
+MINUTE_ID_RE = re.compile(r"^(?:minute/)?(\d{4}-\d{2}-\d{2})/(\d{6})\.json\.gz$")
+
+
+def normalize_minute_id(sid):
+    """Return YYYY-MM-DD/HHMMSS.json.gz for a minute snapshot id, or raise ValueError."""
+    if not isinstance(sid, str) or not sid or "\x00" in sid or "\\" in sid or ".." in sid or sid.startswith("/"):
+        raise ValueError("invalid snapshot id")
+    match = MINUTE_ID_RE.fullmatch(sid)
+    if not match:
+        raise ValueError("invalid snapshot id")
+    day, name = match.group(1), match.group(2) + ".json.gz"
+    try:
+        dt.date.fromisoformat(day)
+    except ValueError:
+        raise ValueError("invalid snapshot id")
+    return f"{day}/{name}"
+
+
+def minute_snapshot_path(rel):
+    root = os.path.realpath(minute_archive_dir())
+    path = os.path.realpath(os.path.join(root, rel))
+    if path != root and not path.startswith(root + os.sep):
+        raise ValueError("invalid snapshot id")
+    return path
+
+
+def list_minute_snapshots():
+    """List minute snapshots. Empty when the minute archive is disabled."""
+    out = []
+    root = minute_archive_dir()
+    if not CFG["minute_archive_enabled"] or not os.path.isdir(root):
+        return out
+    for day in sorted(os.listdir(root)):
+        ddir = os.path.join(root, day)
+        if not os.path.isdir(ddir):
+            continue
+        try:
+            dt.date.fromisoformat(day)
+        except ValueError:
+            continue
+        for name in sorted(os.listdir(ddir)):
+            rel = f"{day}/{name}"
+            if not SNAP_RE.match(rel):
+                continue
+            item = {"id": f"minute/{rel}", "day": day, "file": name}
+            try:
+                snap = read_minute_snapshot(rel)
+                plan = snap.get("optimizerPlan") or {}
+                item["capturedAt"] = snap.get("capturedAt")
+                item["planUpdated"] = plan.get("updated")
+                item["status"] = (plan.get("res") or {}).get("status")
+                item["errors"] = snap.get("errors")
+                item["hasPlan"] = bool(plan.get("req") and plan.get("res"))
+            except Exception as exc:
+                item["errors"] = [f"{type(exc).__name__}: {exc}"]
+                item["hasPlan"] = False
+            out.append(item)
+    return out
+
+
+def read_minute_snapshot(sid):
+    rel = normalize_minute_id(sid)
+    path = minute_snapshot_path(rel)
+    if not os.path.isfile(path):
+        raise FileNotFoundError(sid)
+    with gzip.open(path, "rt", encoding="utf-8") as fh:
+        return json.load(fh)
 
 
 def parse_time(s):
@@ -649,8 +904,8 @@ def soc_points_actual(slots):
     return pts
 
 
-def compare(sid):
-    snap = read_snapshot(sid)
+def compare(sid, snapshot_reader=None):
+    snap = (snapshot_reader or read_snapshot)(sid)
     plan = build_plan(snap)
     notes = []
     if not plan["slots"]:
@@ -833,6 +1088,248 @@ def compare(sid):
     }
 
 
+
+def minute_plans_for_roll():
+    """Minute snapshots that contain an optimizer plan, oldest first."""
+    out = []
+    root = minute_archive_dir()
+    if not CFG["minute_archive_enabled"] or not os.path.isdir(root):
+        return out
+    for day in sorted(os.listdir(root)):
+        ddir = os.path.join(root, day)
+        if not os.path.isdir(ddir):
+            continue
+        try:
+            dt.date.fromisoformat(day)
+        except ValueError:
+            continue
+        for name in sorted(os.listdir(ddir)):
+            rel = f"{day}/{name}"
+            if not SNAP_RE.match(rel):
+                continue
+            path = os.path.join(ddir, name)
+            captured = minute_snapshot_time(path, day, name)
+            if captured is None:
+                continue
+            try:
+                snap = read_minute_snapshot(rel)
+            except Exception:
+                continue
+            plan = build_plan(snap)
+            if not plan["slots"]:
+                continue
+            out.append({
+                "id": f"minute/{rel}",
+                "captured": captured,
+                "plan": plan,
+                "snap": snap,
+            })
+    out.sort(key=lambda item: item["captured"])
+    return out
+
+
+def plan_covers_bucket(plan, bucket):
+    for slot in plan["slots"]:
+        if overlap_seconds(slot["start"], slot["end"], bucket["start"], bucket["end"]) > 0:
+            return True
+    return False
+
+
+def slice_value(plan, bucket, values):
+    if not plan_covers_bucket(plan, bucket):
+        return None
+    got = bucketize_plan(plan, [bucket], values)
+    return got[0] if got else None
+
+
+def rolled_minute_compare(day_text=None):
+    """Stitch one forecast from minute plans and compare it with recorded execution.
+
+    For each 15-minute interval, the planned slice comes from the last minute
+    plan saved strictly before that interval started. Only that interval is
+    taken from that plan. Intervals with no earlier minute plan stay empty.
+    """
+    plans = minute_plans_for_roll()
+    if day_text:
+        try:
+            day = dt.date.fromisoformat(day_text)
+        except ValueError:
+            raise ValueError("invalid day")
+    elif plans:
+        day = plans[-1]["captured"].astimezone(TZ).date()
+    else:
+        day = dt.datetime.now(TZ).date()
+
+    day_start = dt.datetime(day.year, day.month, day.day, tzinfo=TZ)
+    day_end = day_start + dt.timedelta(days=1)
+    buckets = []
+    t = day_start
+    while t < day_end:
+        buckets.append({"start": t, "end": t + QUARTER})
+        t = t + QUARTER
+
+    chosen = []
+    for bucket in buckets:
+        pick = None
+        for item in plans:
+            if item["captured"] < bucket["start"]:
+                pick = item
+            else:
+                break
+        chosen.append(pick)
+
+    history, hsrc, herr = fetch_history(day_start, day_end)
+    notes = []
+    if herr:
+        notes.append(f"Actuals unavailable: evcc history could not be read ({herr}).")
+
+    planned = {
+        "solar": [],
+        "home": [],
+        "gridImport": [],
+        "gridExport": [],
+    }
+    sources = []
+    missing = 0
+    for bucket, pick in zip(buckets, chosen):
+        if pick is None:
+            for key in planned:
+                planned[key].append(None)
+            missing += 1
+            sources.append({
+                "start": bucket["start"].isoformat(),
+                "id": None,
+                "capturedAt": None,
+            })
+            continue
+        plan = pick["plan"]
+        planned["solar"].append(slice_value(plan, bucket, plan["ft"]))
+        planned["home"].append(slice_value(plan, bucket, plan["gt"]))
+        planned["gridImport"].append(slice_value(plan, bucket, plan["gridImport"]))
+        planned["gridExport"].append(slice_value(plan, bucket, plan["gridExport"]))
+        sources.append({
+            "start": bucket["start"].isoformat(),
+            "id": pick["id"],
+            "capturedAt": pick["captured"].isoformat(timespec="seconds"),
+            "planUpdated": plan["updated"],
+        })
+
+    actual = {
+        "solar": actual_buckets(buckets, sum_energy_slots(series_slots(history, "pv")), "energy", day_start, day_end),
+        "home": actual_buckets(buckets, series_slots(history, "home"), "energy", day_start, day_end),
+        "gridImport": actual_buckets(buckets, series_slots(history, "grid"), "energy", day_start, day_end),
+        "gridExport": actual_buckets(buckets, series_slots(history, "grid"), "returnEnergy", day_start, day_end),
+    }
+
+    kinds = []
+    for pick in chosen:
+        if not pick:
+            continue
+        for b in pick["plan"]["batteries"]:
+            if b["type"] not in kinds and b["type"] in ("battery", "vehicle"):
+                kinds.append(b["type"])
+    # Recorded car charging comes from loadpoint history even when the minute
+    # plans no longer list the vehicle. Do not invent a planned car series.
+    if "vehicle" not in kinds and series_slots(history, "loadpoint"):
+        kinds.append("vehicle")
+    if "battery" not in kinds and series_slots(history, "battery"):
+        kinds.append("battery")
+
+    devices = []
+    for kind in kinds:
+        planned_net = []
+        planned_charge = []
+        planned_discharge = []
+        for bucket, pick in zip(buckets, chosen):
+            if pick is None or not plan_covers_bucket(pick["plan"], bucket):
+                planned_net.append(None)
+                planned_charge.append(None)
+                planned_discharge.append(None)
+                continue
+            group = [b for b in pick["plan"]["batteries"] if b["type"] == kind]
+            if not group:
+                planned_net.append(None)
+                planned_charge.append(None)
+                planned_discharge.append(None)
+                continue
+            charge = 0.0
+            discharge = 0.0
+            for b in group:
+                c = slice_value(pick["plan"], bucket, b["charge"])
+                d = slice_value(pick["plan"], bucket, b["discharge"])
+                charge += c or 0
+                discharge += d or 0
+            planned_charge.append(charge)
+            planned_discharge.append(discharge)
+            planned_net.append(charge - discharge)
+        dev = {
+            "type": kind,
+            "title": "battery" if kind == "battery" else "car",
+            "plannedNetWh": planned_net,
+            "plannedChargeWh": planned_charge,
+            "plannedDischargeWh": planned_discharge,
+        }
+        if kind == "vehicle":
+            # Sum loadpoints by start so several cars stay one car series.
+            summed = sum_energy_slots(series_slots(history, "loadpoint"))
+            charged = actual_buckets(buckets, summed, "energy", day_start, day_end) if summed else [None] * len(buckets)
+            returned = actual_buckets(buckets, summed, "returnEnergy", day_start, day_end) if summed else [None] * len(buckets)
+            dev["actualChargeWh"] = charged
+            dev["actualNetWh"] = [None if c is None else c - (r or 0) for c, r in zip(charged, returned)]
+        else:
+            bs = sum_energy_slots(series_slots(history, "battery"))
+            if not bs:
+                dev["actualNetWh"] = [None] * len(buckets)
+                dev["actualChargeWh"] = [None] * len(buckets)
+                dev["actualDischargeWh"] = [None] * len(buckets)
+            else:
+                ch = actual_buckets(buckets, bs, "energy", day_start, day_end)
+                dis = actual_buckets(buckets, bs, "returnEnergy", day_start, day_end)
+                dev["actualChargeWh"] = ch
+                dev["actualDischargeWh"] = dis
+                dev["actualNetWh"] = [None if c is None else c - (d or 0) for c, d in zip(ch, dis)]
+        devices.append(dev)
+
+    recorded_until = None
+    for g in ("pv", "grid", "loadpoint"):
+        for x in series_slots(history, g):
+            e = parse_time(x["end"])
+            if recorded_until is None or e > recorded_until:
+                recorded_until = e
+
+    if missing:
+        notes.append("Intervals with no minute plan saved before they started have no planned slice.")
+
+    days = sorted({item["captured"].astimezone(TZ).date().isoformat() for item in plans})
+    out_buckets = []
+    for bucket, src in zip(buckets, sources):
+        out_buckets.append({
+            "start": bucket["start"].isoformat(),
+            "end": bucket["end"].isoformat(),
+            "planSeconds": QUARTER.total_seconds(),
+            "bucketSeconds": QUARTER.total_seconds(),
+            "partial": False,
+            "sourceId": src["id"],
+            "sourceCapturedAt": src["capturedAt"],
+        })
+
+    return {
+        "day": day.isoformat(),
+        "days": days,
+        "window": {"start": day_start.isoformat(), "end": day_end.isoformat()},
+        "recordedUntil": recorded_until.isoformat() if recorded_until else None,
+        "historySource": hsrc,
+        "historyError": herr,
+        "buckets": out_buckets,
+        "planned": planned,
+        "actual": actual,
+        "devices": devices,
+        "sources": sources,
+        "notes": notes,
+        "missingPlanIntervals": missing,
+    }
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=os.path.join(HERE, "static"), **kw)
@@ -877,9 +1374,49 @@ class Handler(SimpleHTTPRequestHandler):
             with STATUS_LOCK:
                 st = dict(STATUS)
             st.update({"archiveDir": ARCHIVE_DIR, "evccUrl": EVCC_URL, "intervalMinutes": CFG["archive_interval_minutes"], "retentionDays": RETENTION_DAYS, "version": VERSION, "githubRepo": GITHUB_REPO.rstrip("/"), "timezone": str(CFG["timezone"])})
+            with STATUS_LOCK:
+                minute = dict(MINUTE_STATUS)
+            minute.update({
+                "enabled": CFG["minute_archive_enabled"],
+                "dir": minute_archive_dir(),
+                "intervalMinutes": CFG["minute_archive_interval_minutes"],
+                "retentionHours": CFG["minute_archive_retention_hours"],
+            })
+            st["minuteArchive"] = minute
             return self.send_json(st)
         if u.path == "/api/snapshots":
             return self.send_json({"archiveDir": ARCHIVE_DIR, "snapshots": list_snapshots()})
+        if u.path == "/api/minute/snapshots":
+            return self.send_json({"archiveDir": minute_archive_dir(), "snapshots": list_minute_snapshots()})
+        if u.path == "/api/minute/rolled":
+            day = urllib.parse.parse_qs(u.query).get("day", [""])[0] or None
+            try:
+                return self.send_json(rolled_minute_compare(day))
+            except ValueError:
+                return self.send_json({"error": "invalid day"}, 400)
+            except Exception as exc:
+                return self.send_json({"error": f"{type(exc).__name__}: {exc}"}, 500)
+        if u.path == "/api/minute/compare":
+            sid = urllib.parse.parse_qs(u.query).get("id", [""])[0]
+            try:
+                rel = normalize_minute_id(sid)
+                return self.send_json(compare(rel, read_minute_snapshot))
+            except ValueError:
+                return self.send_json({"error": "invalid snapshot id"}, 400)
+            except FileNotFoundError:
+                return self.send_json({"error": "snapshot not found"}, 404)
+            except Exception as exc:
+                return self.send_json({"error": f"{type(exc).__name__}: {exc}"}, 500)
+        if u.path == "/api/minute/snapshot":
+            sid = urllib.parse.parse_qs(u.query).get("id", [""])[0]
+            try:
+                return self.send_json(read_minute_snapshot(sid))
+            except ValueError:
+                return self.send_json({"error": "invalid snapshot id"}, 400)
+            except FileNotFoundError:
+                return self.send_json({"error": "snapshot not found"}, 404)
+            except Exception as exc:
+                return self.send_json({"error": f"{type(exc).__name__}: {exc}"}, 500)
         if u.path == "/api/compare":
             sid = urllib.parse.parse_qs(u.query).get("id", [""])[0]
             try:
@@ -892,12 +1429,18 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_readme()
         if u.path == "/":
             self.path = "/index.html"
+        if u.path in ("/debugger", "/debugger/"):
+            self.path = "/debugger.html"
         return super().do_GET()
 
 
 def main():
     os.makedirs(ARCHIVE_DIR, exist_ok=True)
     threading.Thread(target=scheduler, name="archiver", daemon=True).start()
+    if CFG["minute_archive_enabled"]:
+        threading.Thread(target=minute_scheduler, name="minute-archiver", daemon=True).start()
+    else:
+        log("minute archive: disabled")
     srv = ThreadingHTTPServer((BIND, PORT), Handler)
     log(f"optimizer plan view on http://{BIND}:{PORT}  archive={ARCHIVE_DIR}  evcc={EVCC_URL}  interval={CFG['archive_interval_minutes']}min  retention={RETENTION_DAYS}d")
     srv.serve_forever()
