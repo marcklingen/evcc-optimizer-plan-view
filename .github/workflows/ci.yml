@@ -74,3 +74,34 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+
+  release:
+    needs: [test, image]
+    # Create the GitHub Release page only for a version tag, and only after
+    # the tests and the image publish have both succeeded.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "GitHub Release $TAG already exists"
+            exit 0
+          fi
+          # Match existing release pages: title is the tag, notes are the changelog link.
+          prev="$(git describe --tags --abbrev=0 --match 'v*' "${TAG}^{commit}^" 2>/dev/null || true)"
+          if [ -n "$prev" ]; then
+            notes="$(printf '**Full Changelog**: https://github.com/%s/compare/%s...%s' "$GITHUB_REPOSITORY" "$prev" "$TAG")"
+          else
+            notes=""
+          fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --notes "$notes"
