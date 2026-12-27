@@ -1,11 +1,14 @@
-FROM rust:1.100-bookworm AS build
+FROM rust:1.100-alpine AS build
 
+RUN apk add --no-cache musl-dev binutils
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
-RUN cargo build --release --locked
+# Alpine Rust targets musl, so the release binary is statically linked.
+RUN cargo build --release --locked \
+ && strip target/release/evcc-optimizer-plan-view
 
-FROM debian:bookworm-slim
+FROM scratch
 
 LABEL org.opencontainers.image.title="evcc-optimizer-plan-view" \
       org.opencontainers.image.description="Archive evcc optimizer plans and compare them with what actually happened" \
