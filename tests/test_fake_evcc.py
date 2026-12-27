@@ -1,17 +1,41 @@
 """HTTP integration against a small fake evcc that serves the demo responses."""
+import os
+import subprocess
+import sys
+import time
 import unittest
+from pathlib import Path
 
-from support import FakeEvcc, SNAP_ID, http_json, load_demo_snapshot, start_service, stop_service, temp_archive, wait_until, write_snapshot
+from support import ROOT, FakeEvcc, SNAP_ID, free_port, http_json, load_demo_snapshot, temp_archive, wait_until, write_snapshot
 
 
 class FakeEvccIntegration(unittest.TestCase):
     def test_startup_snapshot_list_and_compare(self):
         snap = load_demo_snapshot()
+        port = free_port()
         with temp_archive() as archive, FakeEvcc(plan=snap["optimizerPlan"]) as evcc:
-            proc, base = start_service(
-                archive, evcc.url, extra_env={"ARCHIVE_INTERVAL_MINUTES": "15"}
+            env = os.environ.copy()
+            env.update({
+                "CONFIG_FILE": "/nonexistent-optimizer-plan-view.yaml",
+                "ARCHIVE_DIR": archive,
+                "EVCC_URL": evcc.url,
+                "PORT": str(port),
+                "BIND": "127.0.0.1",
+                "TZ": "Europe/Berlin",
+                "ARCHIVE_INTERVAL_MINUTES": "15",
+                "PYTHONUNBUFFERED": "1",
+            })
+            proc = subprocess.Popen(
+                [sys.executable, "-u", str(ROOT / "service.py")],
+                cwd=str(ROOT),
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
             )
             try:
+                base = f"http://127.0.0.1:{port}"
+                wait_until(lambda: http_json(base + "/api/status"), timeout=10, message="service status")
                 snapshots = wait_until(
                     lambda: http_json(base + "/api/snapshots").get("snapshots"),
                     timeout=10,
@@ -39,7 +63,14 @@ class FakeEvccIntegration(unittest.TestCase):
                 self.assertEqual(demo_compare["actual"]["solar"][0], 84.0)
                 self.assertEqual(demo_compare["actual"]["home"][0], 118.0)
             finally:
-                stop_service(proc)
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5)
+                if proc.stdout:
+                    proc.stdout.close()
 
 
 if __name__ == "__main__":

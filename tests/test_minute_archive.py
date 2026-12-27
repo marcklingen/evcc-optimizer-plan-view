@@ -8,113 +8,73 @@ import unittest
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from support import (
-    FakeEvcc,
-    http_json,
-    load_demo_snapshot,
-    read_snapshot,
-    start_service,
-    stop_service,
-    temp_archive,
-    wait_until,
-)
+from support import FakeEvcc, import_service, load_demo_snapshot, read_snapshot, temp_archive, write_snapshot
 
 TZ = ZoneInfo("Europe/Berlin")
 
 
-def write_minute(archive, day, name, captured, plan=None):
+def write_minute(archive, day, name, captured):
     path = Path(archive) / "minute" / day / name
     path.parent.mkdir(parents=True, exist_ok=True)
-    payload = {"capturedAt": captured, "optimizerPlan": plan if plan is not None else {"updated": captured}}
     with gzip.open(path, "wt", encoding="utf-8") as fh:
-        json.dump(payload, fh)
+        json.dump({"capturedAt": captured, "optimizerPlan": {"updated": captured}}, fh)
     return path
 
 
 class MinuteArchiveTests(unittest.TestCase):
     def test_defaults_are_on(self):
-        with temp_archive() as archive, FakeEvcc() as evcc:
-            proc, base = start_service(archive, evcc.url)
-            try:
-                status = http_json(base + "/api/status")
-                minute = status["minuteArchive"]
-                self.assertTrue(minute["enabled"])
-                self.assertEqual(minute["intervalMinutes"], 1)
-                self.assertEqual(minute["retentionHours"], 24)
-            finally:
-                stop_service(proc)
+        with temp_archive() as archive:
+            service = import_service(ARCHIVE_DIR=archive, TZ="Europe/Berlin")
+            self.assertTrue(service.CFG["minute_archive_enabled"])
+            self.assertEqual(service.CFG["minute_archive_interval_minutes"], 1)
+            self.assertEqual(service.CFG["minute_archive_retention_hours"], 24)
 
     def test_writes_separate_subfolder_and_is_hidden_from_listing(self):
         snap = load_demo_snapshot()
         with temp_archive() as archive, FakeEvcc(plan=snap["optimizerPlan"]) as evcc:
-            proc, base = start_service(archive, evcc.url)
-            try:
-                core = wait_until(
-                    lambda: http_json(base + "/api/snapshots").get("snapshots"),
-                    timeout=10,
-                    message="core snapshot",
-                )
-                minute = wait_until(
-                    lambda: http_json(base + "/api/minute/snapshots").get("snapshots"),
-                    timeout=10,
-                    message="minute snapshot",
-                )
-                self.assertEqual(len(core), 1)
-                self.assertGreaterEqual(len(minute), 1)
-                first = Path(archive) / minute[0]["id"]
-                self.assertTrue(str(first).startswith(os.path.join(archive, "minute") + os.sep))
-                saved = read_snapshot(first)
-                self.assertEqual(saved["optimizerPlan"]["updated"], snap["optimizerPlan"]["updated"])
-                listed = http_json(base + "/api/snapshots")["snapshots"]
-                self.assertEqual(len(listed), 1)
-                self.assertEqual(listed[0]["id"], core[0]["id"])
-                self.assertTrue(all(not item["id"].startswith("minute/") for item in listed))
-            finally:
-                stop_service(proc)
+            service = import_service(ARCHIVE_DIR=archive, EVCC_URL=evcc.url, TZ="Europe/Berlin")
+            core = service.archive_once()
+            first = service.minute_archive_once()
+            second = service.minute_archive_once()
+            self.assertIsNotNone(first)
+            self.assertTrue(str(first).startswith(os.path.join(archive, "minute") + os.sep))
+            saved = read_snapshot(first)
+            self.assertEqual(saved["optimizerPlan"]["updated"], snap["optimizerPlan"]["updated"])
+            # unchanged plan is still saved
+            self.assertEqual(read_snapshot(second)["optimizerPlan"]["updated"], snap["optimizerPlan"]["updated"])
+            listed = service.list_snapshots()
+            self.assertEqual(len(listed), 1)
+            self.assertEqual(listed[0]["id"], os.path.relpath(core, archive))
+            self.assertTrue(all(not item["id"].startswith("minute/") for item in listed))
 
     def test_rolling_retention_deletes_only_old_minute_files(self):
-        with temp_archive() as archive, FakeEvcc() as evcc:
-            now = dt.datetime.now(TZ)
-            old_at = now - dt.timedelta(hours=25)
-            edge_at = now - dt.timedelta(hours=23, minutes=50)
-            recent_at = now - dt.timedelta(hours=1)
-            core = Path(archive) / now.date().isoformat()
+        with temp_archive() as archive:
+            core = Path(archive) / "2026-12-26"
             core.mkdir()
             core_file = core / "104500.json.gz"
             core_file.write_bytes(b"core")
-            old = write_minute(archive, old_at.date().isoformat(), old_at.strftime("%H%M%S") + ".json.gz", old_at.isoformat(timespec="seconds"))
-            edge = write_minute(archive, edge_at.date().isoformat(), edge_at.strftime("%H%M%S") + ".json.gz", edge_at.isoformat(timespec="seconds"))
-            recent = write_minute(archive, recent_at.date().isoformat(), recent_at.strftime("%H%M%S") + ".json.gz", recent_at.isoformat(timespec="seconds"))
-            proc, _base = start_service(archive, evcc.url)
-            try:
-                wait_until(lambda: not old.exists(), timeout=10, message="old minute snapshot pruned")
-                self.assertFalse(old.exists())
-                self.assertTrue(edge.exists())
-                self.assertTrue(recent.exists())
-                self.assertTrue(core_file.exists())
-            finally:
-                stop_service(proc)
+            old = write_minute(archive, "2026-12-26", "100000.json.gz", "2026-12-26T10:00:00+01:00")
+            edge = write_minute(archive, "2026-12-26", "120000.json.gz", "2026-12-26T12:00:00+01:00")
+            recent = write_minute(archive, "2026-12-27", "110000.json.gz", "2026-12-27T11:00:00+01:00")
+            service = import_service(ARCHIVE_DIR=archive, TZ="Europe/Berlin")
+            removed = service.prune_minute(dt.datetime(2026, 12, 27, 12, 0, tzinfo=TZ))
+            self.assertEqual(removed, 1)
+            self.assertFalse(old.exists())
+            self.assertTrue(edge.exists())
+            self.assertTrue(recent.exists())
+            self.assertTrue(core_file.exists())
 
     def test_core_prune_ignores_minute_subfolder(self):
-        with temp_archive() as archive, FakeEvcc() as evcc:
-            old_day = (dt.datetime.now(TZ).date() - dt.timedelta(days=40)).isoformat()
-            old_core = Path(archive) / old_day
+        with temp_archive() as archive:
+            old_core = Path(archive) / "2020-01-01"
             old_core.mkdir()
             (old_core / "010000.json.gz").write_bytes(b"old")
-            minute = write_minute(archive, old_day, "010000.json.gz", f"{old_day}T01:00:00+01:00")
-            cfg = tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False)
-            cfg.write("minute_archive_enabled: false\nretention_days: 30\n")
-            cfg.close()
-            proc = None
-            try:
-                proc, _base = start_service(archive, evcc.url, config=cfg.name)
-                wait_until(lambda: not old_core.exists(), timeout=10, message="old core day pruned")
-                self.assertFalse(old_core.exists())
-                self.assertTrue(minute.exists())
-            finally:
-                if proc:
-                    stop_service(proc)
-                os.unlink(cfg.name)
+            minute = write_minute(archive, "2020-01-01", "010000.json.gz", "2020-01-01T01:00:00+01:00")
+            service = import_service(ARCHIVE_DIR=archive, RETENTION_DAYS=30, TZ="Europe/Berlin")
+            removed = service.prune(dt.datetime(2026, 12, 27, 12, 0, tzinfo=TZ))
+            self.assertEqual(removed, 1)
+            self.assertFalse(old_core.exists())
+            self.assertTrue(minute.exists())
 
     def test_opt_out_does_not_write(self):
         snap = load_demo_snapshot()
@@ -122,21 +82,19 @@ class MinuteArchiveTests(unittest.TestCase):
             cfg = tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False)
             cfg.write("minute_archive_enabled: false\n")
             cfg.close()
-            proc = None
             try:
-                proc, base = start_service(archive, evcc.url, config=cfg.name)
-                status = http_json(base + "/api/status")
-                self.assertFalse(status["minuteArchive"]["enabled"])
-                core = wait_until(
-                    lambda: http_json(base + "/api/snapshots").get("snapshots"),
-                    timeout=10,
-                    message="core snapshot with minute archive disabled",
+                service = import_service(
+                    ARCHIVE_DIR=archive,
+                    EVCC_URL=evcc.url,
+                    TZ="Europe/Berlin",
+                    CONFIG_FILE=cfg.name,
                 )
-                self.assertEqual(len(core), 1)
+                self.assertFalse(service.CFG["minute_archive_enabled"])
+                self.assertIsNone(service.minute_archive_once())
                 self.assertFalse((Path(archive) / "minute").exists())
+                core = service.archive_once()
+                self.assertIsNotNone(core)
             finally:
-                if proc:
-                    stop_service(proc)
                 os.unlink(cfg.name)
 
 

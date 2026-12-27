@@ -3,17 +3,7 @@ import copy
 import datetime as dt
 import unittest
 
-from support import (
-    SNAP_ID,
-    FakeEvcc,
-    http_json,
-    load_demo_history,
-    load_demo_snapshot,
-    start_service,
-    stop_service,
-    temp_archive,
-    write_snapshot,
-)
+from support import SNAP_ID, import_service, load_demo_history, load_demo_snapshot, temp_archive, write_snapshot
 
 
 def series_slot(history, group, title, start):
@@ -39,16 +29,14 @@ class CompareTests(unittest.TestCase):
         self.archive_cm = temp_archive()
         self.archive = self.archive_cm.__enter__()
         write_snapshot(self.archive, self.snapshot)
-        self.evcc = FakeEvcc(plan=self.snapshot["optimizerPlan"], history=self.history).start()
-        self.proc, self.base = start_service(self.archive, self.evcc.url)
+        self.service = import_service(ARCHIVE_DIR=self.archive, EVCC_URL="http://127.0.0.1:9", TZ="Europe/Berlin")
+        self.service.fetch_history = lambda start, end: (self.history, "demo", None)
 
     def tearDown(self):
-        stop_service(self.proc)
-        self.evcc.stop()
         self.archive_cm.__exit__(None, None, None)
 
     def compare(self):
-        result = http_json(self.base + "/api/compare?id=" + SNAP_ID)
+        result = self.service.compare(SNAP_ID)
         self.assertNotIn("error", result)
         return result
 
@@ -108,7 +96,8 @@ class CompareTests(unittest.TestCase):
                 "returnEnergy": 0.2 if series["title"] == "battery" else 0.1,
                 "socTemp": 40,
             })
-        self.evcc.history = history
+        self.history = history
+        self.service.fetch_history = lambda start, end: (self.history, "demo", None)
         result = self.compare()
         battery = next(d for d in result["devices"] if d["type"] == "battery")
         i = bucket_index(result, start)
@@ -125,7 +114,8 @@ class CompareTests(unittest.TestCase):
                 for slot in series["data"]:
                     if slot.get("start") == missing:
                         slot["energy"] = None
-        self.evcc.history = history
+        self.history = history
+        self.service.fetch_history = lambda start, end: (self.history, "demo", None)
         result = self.compare()
         i = bucket_index(result, missing)
         self.assertIsNone(result["actual"]["solar"][i])

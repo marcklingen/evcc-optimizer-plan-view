@@ -1,10 +1,11 @@
 """Shared helpers for the dependency-free test suite."""
 import datetime as dt
 import gzip
+import importlib
 import json
 import os
 import socket
-import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -19,7 +20,6 @@ DEMO_SNAPSHOT = ROOT / "docs" / "demo" / "snapshot.json"
 DEMO_HISTORY = ROOT / "docs" / "demo" / "history.json"
 PINS_FILE = Path(__file__).resolve().parent / "pins.env"
 SNAP_ID = "2026-06-20/060000.json.gz"
-SERVICE_BIN_NAME = "evcc-optimizer-plan-view"
 
 
 def load_pins():
@@ -79,63 +79,19 @@ def wait_until(predicate, timeout=30, interval=0.2, message="condition"):
     raise AssertionError(f"timed out waiting for {message}: {last}")
 
 
-def service_bin():
-    override = os.environ.get("SERVICE_BIN")
-    candidates = []
-    if override:
-        candidates.append(Path(override))
-    candidates.extend([
-        ROOT / "target" / "debug" / SERVICE_BIN_NAME,
-        ROOT / "target" / "release" / SERVICE_BIN_NAME,
-        Path("/srv") / SERVICE_BIN_NAME,
-    ])
-    for path in candidates:
-        if path.is_file() and os.access(path, os.X_OK):
-            return str(path)
-    raise FileNotFoundError(
-        "Rust service binary not found. Run `cargo build` or set SERVICE_BIN."
-    )
-
-
-def start_service(archive, evcc_url, config=None, extra_env=None):
-    port = free_port()
-    env = os.environ.copy()
-    env.update({
-        "CONFIG_FILE": config or "/nonexistent-optimizer-plan-view.yaml",
-        "ARCHIVE_DIR": str(archive),
-        "EVCC_URL": evcc_url,
-        "PORT": str(port),
-        "BIND": "127.0.0.1",
-        "TZ": env.get("TZ") or "Europe/Berlin",
-    })
-    if extra_env:
-        env.update({k: str(v) for k, v in extra_env.items() if v is not None})
-    proc = subprocess.Popen(
-        [service_bin()],
-        cwd=str(ROOT),
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-    )
-    base = f"http://127.0.0.1:{port}"
-    try:
-        wait_until(lambda: http_json(base + "/api/status"), timeout=10, message="service status")
-    except Exception:
-        stop_service(proc)
-        raise
-    return proc, base
-
-
-def stop_service(proc):
-    proc.terminate()
-    try:
-        proc.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.wait(timeout=5)
-    if proc.stdout:
-        proc.stdout.close()
+def import_service(**env):
+    """Reload service.py after applying environment overrides."""
+    os.environ["CONFIG_FILE"] = env.pop("CONFIG_FILE", "/nonexistent-optimizer-plan-view.yaml")
+    os.environ.setdefault("TZ", "Europe/Berlin")
+    for key, value in env.items():
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = str(value)
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    import service
+    return importlib.reload(service)
 
 
 class FakeEvcc:

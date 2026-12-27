@@ -6,7 +6,4 @@ optimizer-archive/
 __pycache__/
 *.pyc
 
-# Rust
-/target
-
 .DS_Store
