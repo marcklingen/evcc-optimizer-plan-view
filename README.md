@@ -1,6 +1,6 @@
 # evcc optimizer plan archive + comparison view
 
-A small service for [evcc](https://evcc.io) that archives the optimizer plan on a schedule and lets you compare a saved plan with what actually happened. Past plans can only be compared if they were saved, because evcc only exposes the current optimizer plan.
+A small service for [EVCC](https://github.com/evcc-io/evcc) that archives the [EVCCOptimizer](https://github.com/evcc-io/optimizer) plan on a schedule and lets you compare a saved plan with what actually happened.
 
 ![Comparison of a saved optimizer plan with the recorded solar, battery, car charging, grid and price values](docs/screenshot.png)
 
