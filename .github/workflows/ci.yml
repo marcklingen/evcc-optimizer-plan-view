@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fast checks
+        run: |
+          python3 -m py_compile service.py
+          node --check static/app.js
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            tag="${GITHUB_REF#refs/tags/v}"
+            version="$(tr -d '[:space:]' < VERSION)"
+            test "$version" = "$tag"
+          fi
+
+      - name: Tests
+        run: python3 -m unittest discover -s tests -v

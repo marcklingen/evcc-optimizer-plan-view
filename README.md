@@ -77,7 +77,7 @@ Environment variables override the file: `EVCC_URL`, `ARCHIVE_DIR`, `ARCHIVE_INT
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md). Tests are run with `python3 -m unittest discover -s tests -v`.
 
 ## License
 
